@@ -33,6 +33,8 @@ public final class DaemonCoordinator: DeckServerDelegate {
     private let telemetryHz: Double
     private var macAwake: Bool = true
     private var menuBarVisible: Bool = false
+    private var hasPromptedAccessibility: Bool = false
+    private var hasPromptedScreenRecording: Bool = false
 
     public init(port: UInt16 = 7742, telemetryHz: Double = 4.0, fixedPin: String? = nil, usbOnly: Bool = false) {
         let hw = HostHardwareInfo.current()
@@ -138,24 +140,27 @@ public final class DaemonCoordinator: DeckServerDelegate {
     }
 
     public func requestAccessibilityPrompt() {
-        _ = PermissionChecker.promptAccessibilityIfNeeded()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+        if !hasPromptedAccessibility {
+            hasPromptedAccessibility = true
+            _ = PermissionChecker.promptAccessibilityIfNeeded()
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
         refreshPermissions()
     }
 
     public func requestScreenRecordingPrompt() {
-        CGRequestScreenCaptureAccess()
-        Task { [weak self] in
-            // Triggering ScreenCaptureKit registers PhoneDeck.app in macOS 15+ Screen & System Audio Recording.
-            _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            await MainActor.run {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                    NSWorkspace.shared.open(url)
+        if !hasPromptedScreenRecording {
+            hasPromptedScreenRecording = true
+            Task { [weak self] in
+                _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                await MainActor.run {
+                    self?.refreshPermissions()
                 }
-                self?.refreshPermissions()
             }
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+            refreshPermissions()
         }
     }
 
