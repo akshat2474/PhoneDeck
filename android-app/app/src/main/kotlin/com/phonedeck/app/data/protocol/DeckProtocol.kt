@@ -288,6 +288,23 @@ data class LaunchAppPayload(
     val url: String? = null
 )
 
+@Serializable
+data class SystemControlPayload(
+    val op: String,
+    val value: Double? = null,
+    val arg: String? = null
+)
+
+@Serializable
+data class SystemControlStatePayload(
+    val volume: Double = 0.5,
+    val muted: Boolean = false,
+    val micMuted: Boolean = false,
+    val brightness: Double = 0.7,
+    val clipboardText: String = "",
+    val clipboardChangeCount: Int = 0
+)
+
 sealed interface IncomingMessage {
     data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
     data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
@@ -301,6 +318,7 @@ sealed interface IncomingMessage {
     data class TextInputFocus(val payload: TextInputFocusPayload) : IncomingMessage
     data class WindowList(val payload: WindowListPayload) : IncomingMessage
     data class AppList(val payload: AppListPayload) : IncomingMessage
+    data class SystemControlState(val payload: SystemControlStatePayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
 }
@@ -334,6 +352,7 @@ object ProtocolCodec {
         "text_input_focus" -> IncomingMessage.TextInputFocus(json.decodeFromJsonElement(payload))
         "window_list" -> IncomingMessage.WindowList(json.decodeFromJsonElement(payload))
         "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
+        "system_control_state" -> IncomingMessage.SystemControlState(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)
     }

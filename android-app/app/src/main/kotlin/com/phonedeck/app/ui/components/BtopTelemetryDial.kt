@@ -95,6 +95,57 @@ fun BtopTelemetryCockpitContent(
     }
 
     val shape = RoundedCornerShape(14.dp)
+    if (compact) {
+        Row(
+            modifier = modifier
+                .clip(shape)
+                .background(DeckColors.SurfaceRecessed)
+                .dotMatrixBackdrop(spacing = 10.dp, dotRadius = 0.7.dp)
+                .border(1.dp, DeckColors.Hairline, shape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val cpuInt = frameState.value.latest.cpuTotalPct.toInt().coerceIn(0, 100)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DotMatrixText(
+                    text = "$cpuInt%",
+                    dotSize = 2.2.dp,
+                    dotGap = 1.1.dp,
+                    litColor = if (cpuInt >= 75) DeckColors.SignalRed else DeckColors.InkPrimary,
+                    unlitColor = DeckColors.DotDim.copy(alpha = 0.7f)
+                )
+                Text(
+                    text = chipName.removePrefix("Apple ").uppercase(),
+                    color = DeckColors.InkMuted,
+                    style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.5.sp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                MetricSummaryRow(frameState = frameState)
+                DottedCoreMatrixStrip(
+                    frameState = frameState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                )
+            }
+            TelemetryWaveformPlot(
+                frameState = frameState,
+                modifier = Modifier
+                    .width(76.dp)
+                    .height(50.dp)
+            )
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .clip(shape)

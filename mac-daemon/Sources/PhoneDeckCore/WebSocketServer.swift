@@ -245,6 +245,10 @@ public actor WebSocketServer {
         broadcast(WireEnvelope(type: .stateSnapshot, payload: payload))
     }
 
+    public func broadcastSystemControlState(_ payload: SystemControlStatePayload) {
+        broadcast(WireEnvelope(type: .systemControlState, payload: payload))
+    }
+
     public func authenticatedClientCount() -> Int {
         sessions.values.filter(\.authenticated).count
     }
@@ -346,6 +350,8 @@ public actor WebSocketServer {
             await handleQueryApps(data, from: session)
         case .launchApp:
             await handleLaunchApp(data, from: session)
+        case .systemControl:
+            await handleSystemControl(data, from: session)
         default:
             return false
         }
@@ -394,6 +400,8 @@ public actor WebSocketServer {
             if let snapshot = await delegate?.currentSnapshot() {
                 send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
             }
+            let sysState = await MainActor.run { MacSystemControlBridge.currentState() }
+            send(WireEnvelope(type: .systemControlState, payload: sysState), to: session)
             await notifyClientsChanged()
             if pinRotated {
                 await delegate?.authStateDidChange()
@@ -553,6 +561,31 @@ public actor WebSocketServer {
                 sessionId,
                 envelope: WireEnvelope(type: .appList, payload: AppListPayload(requestId: requestId, apps: apps))
             )
+        }
+    }
+
+    private func handleSystemControl(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<SystemControlPayload>.self, from: data) else { return }
+        let sessionId = session.id
+        let req = env.payload
+        Task { [weak self] in
+            let res = await MacSystemControlBridge.execute(req)
+            await self?.broadcastSystemControlState(res.state)
+            if req.op != "set_volume" && req.op != "set_brightness" && req.op != "query" {
+                await self?.sendToSession(
+                    sessionId,
+                    envelope: WireEnvelope(
+                        type: .actionResult,
+                        payload: ActionResultPayload(
+                            requestId: UUID().uuidString,
+                            actionId: "sys.\(req.op)",
+                            ok: res.ok,
+                            message: res.message,
+                            durationMs: 0
+                        )
+                    )
+                )
+            }
         }
     }
 

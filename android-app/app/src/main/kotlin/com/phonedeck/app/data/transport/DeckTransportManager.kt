@@ -29,6 +29,8 @@ import com.phonedeck.app.data.protocol.RemoteInputPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStartPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStopPayload
+import com.phonedeck.app.data.protocol.SystemControlPayload
+import com.phonedeck.app.data.protocol.SystemControlStatePayload
 import com.phonedeck.app.data.protocol.TelemetryPayload
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -116,6 +118,7 @@ data class DeckSessionState(
     val browserTabs: List<BrowserTabItem> = emptyList(),
     val macApps: List<MacAppItem> = emptyList(),
     val macWindows: List<MacWindowItem> = emptyList(),
+    val systemControl: SystemControlStatePayload = SystemControlStatePayload(),
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
     val preferredStreamFps: Int = 60,
     val textInputFocus: TextInputFocusEvent = TextInputFocusEvent(),
@@ -548,6 +551,41 @@ class DeckTransportManager(context: Context) {
         }
     }
 
+    fun sendSystemControl(op: String, value: Double? = null, arg: String? = null) {
+        // Optimistic instant local feedback for continuous faders & toggles
+        _deckState.update { state ->
+            val cur = state.systemControl
+            val updated = when (op) {
+                "set_volume" -> cur.copy(
+                    volume = (value ?: cur.volume).coerceIn(0.0, 1.0),
+                    muted = if ((value ?: 0.0) > 0.01) false else cur.muted
+                )
+                "toggle_mute" -> cur.copy(muted = !cur.muted)
+                "toggle_mic_mute" -> cur.copy(micMuted = !cur.micMuted)
+                "set_brightness" -> cur.copy(brightness = (value ?: cur.brightness).coerceIn(0.05, 1.0))
+                "set_clipboard", "paste_clipboard" -> cur.copy(clipboardText = arg ?: cur.clipboardText)
+                else -> cur
+            }
+            state.copy(systemControl = updated)
+        }
+        val req = SystemControlPayload(op = op, value = value, arg = arg)
+        socket?.send(ProtocolCodec.encode("system_control", req))
+    }
+
+    fun invokeGlobalAction(actionId: String) {
+        if (actionId == "dev.kill_port") {
+            _deckState.update { it.copy(showPortSheet = true) }
+            queryListeningPorts()
+            return
+        }
+        val payload = ActionInvokePayload(
+            requestId = UUID.randomUUID().toString(),
+            actionId = actionId,
+            profileId = "global"
+        )
+        socket?.send(ProtocolCodec.encode("action_invoke", payload))
+    }
+
     fun queryListeningPorts() {
         if (_deckState.value.demoMode) {
             _deckState.update { it.copy(listeningPorts = demoController.samplePorts()) }
@@ -769,6 +807,7 @@ class DeckTransportManager(context: Context) {
             }
             is IncomingMessage.WindowList -> _deckState.update { it.copy(macWindows = msg.payload.windows) }
             is IncomingMessage.AppList -> _deckState.update { it.copy(macApps = msg.payload.apps) }
+            is IncomingMessage.SystemControlState -> _deckState.update { it.copy(systemControl = msg.payload) }
             else -> Unit
         }
     }

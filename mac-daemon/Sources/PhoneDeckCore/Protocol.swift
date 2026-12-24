@@ -29,6 +29,8 @@ public enum MessageType: String, Codable, Sendable {
     case queryApps = "query_apps"
     case appList = "app_list"
     case launchApp = "launch_app"
+    case systemControl = "system_control"
+    case systemControlState = "system_control_state"
     case ping = "ping"
     case pong = "pong"
 }
@@ -650,5 +652,44 @@ public struct LaunchAppPayload: Codable, Sendable, Equatable {
         self.bundleId = bundleId
         self.name = name
         self.url = url
+    }
+}
+
+// MARK: - Mac System Control (Volume, Brightness, Media, Window Snap, 2-Way Clipboard)
+
+public struct SystemControlPayload: Codable, Sendable, Equatable {
+    public let op: String
+    public let value: Double?
+    public let arg: String?
+
+    public init(op: String, value: Double? = nil, arg: String? = nil) {
+        self.op = op
+        self.value = value
+        self.arg = arg
+    }
+}
+
+public struct SystemControlStatePayload: Codable, Sendable, Equatable {
+    public let volume: Double
+    public let muted: Bool
+    public let micMuted: Bool
+    public let brightness: Double
+    public let clipboardText: String
+    public let clipboardChangeCount: Int
+
+    public init(
+        volume: Double,
+        muted: Bool,
+        micMuted: Bool,
+        brightness: Double,
+        clipboardText: String,
+        clipboardChangeCount: Int
+    ) {
+        self.volume = volume
+        self.muted = muted
+        self.micMuted = micMuted
+        self.brightness = brightness
+        self.clipboardText = clipboardText
+        self.clipboardChangeCount = clipboardChangeCount
     }
 }

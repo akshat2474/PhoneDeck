@@ -1,5 +1,9 @@
 package com.phonedeck.app.ui.deck
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.view.Surface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -14,7 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +71,7 @@ import com.phonedeck.app.ui.components.DotMatrixText
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppIcon
 import com.phonedeck.app.ui.components.MacAppsView
+import com.phonedeck.app.ui.components.MacControlDeckView
 import com.phonedeck.app.ui.components.MacScreenView
 import com.phonedeck.app.ui.components.PairingOverlay
 import com.phonedeck.app.ui.components.TactileKeycap
@@ -87,7 +93,21 @@ fun DeckRoute(
     haptics: HapticEngine
 ) {
     val session by transport.deckState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showPairingDialog by remember { mutableStateOf(false) }
+
+    // Deck & Apps stay comfortable vertical portrait; Mac Screen share locks strictly to horizontal landscape.
+    LaunchedEffect(session.workspaceMode) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val targetOrientation = if (session.workspaceMode == DeckWorkspaceMode.SCREEN) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (activity.requestedOrientation != targetOrientation) {
+            activity.requestedOrientation = targetOrientation
+        }
+    }
 
     LaunchedEffect(session.activeProfile.id) {
         haptics.deckMorph()
@@ -101,7 +121,7 @@ fun DeckRoute(
 
     DisplayRefreshRateEffect(
         keepScreenOn = session.phase == ConnectionPhase.CONNECTED && session.macAwake,
-        immersiveMode = true
+        immersiveMode = session.workspaceMode == DeckWorkspaceMode.SCREEN
     )
 
     DeckScreen(
@@ -113,6 +133,16 @@ fun DeckRoute(
         onInvokeAction = { action ->
             haptics.keyRelease()
             transport.invokeAction(action)
+        },
+        onSystemControl = { op, value, arg ->
+            if (op != "set_volume" && op != "set_brightness") {
+                haptics.keyPress()
+            }
+            transport.sendSystemControl(op = op, value = value, arg = arg)
+        },
+        onGlobalAction = { actionId ->
+            haptics.keyPress()
+            transport.invokeGlobalAction(actionId)
         },
         onSelectMode = { mode ->
             haptics.keyPress()
@@ -209,6 +239,8 @@ fun DeckScreen(
     screenStatsFlow: StateFlow<ScreenStreamStats>,
     onKeyPressDown: () -> Unit,
     onInvokeAction: (DeckAction) -> Unit,
+    onSystemControl: (op: String, value: Double?, arg: String?) -> Unit,
+    onGlobalAction: (actionId: String) -> Unit,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit,
     onSelectBrowser: (String) -> Unit,
@@ -229,13 +261,15 @@ fun DeckScreen(
     onLaunchApp: (MacAppItem) -> Unit
 ) {
     val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN
+    var deckPage by remember { mutableIntStateOf(0) } // 0 = Control Deck, 1 = App Macros
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(if (isFullScreenScreen) Color.Black else DeckColors.Canvas)
             .then(
                 if (isFullScreenScreen) Modifier
-                else Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp)
+                else Modifier.safeDrawingPadding().padding(horizontal = 14.dp, vertical = 10.dp)
             )
     ) {
         if (isFullScreenScreen) {
@@ -267,40 +301,64 @@ fun DeckScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BtopTelemetryCockpit(
-                    telemetryFlow = telemetryFlow,
-                    chipName = session.chipName,
-                    compact = false,
-                    modifier = Modifier
-                        .weight(0.30f)
-                        .fillMaxHeight()
+                PortraitConsoleHeader(
+                    session = session,
+                    onSelectMode = onSelectMode,
+                    onOpenPairing = onOpenPairing
                 )
-                Column(
-                    modifier = Modifier
-                        .weight(0.70f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    DeckHeaderBar(
-                        session = session,
-                        onSelectMode = onSelectMode,
-                        onOpenPairing = onOpenPairing
-                    )
-                    WorkspaceRightPane(
-                        session = session,
-                        columns = 4,
-                        onKeyPressDown = onKeyPressDown,
-                        onInvokeAction = onInvokeAction,
-                        onRefreshApps = onRefreshApps,
-                        onLaunchApp = onLaunchApp,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
+
+                when (session.workspaceMode) {
+                    DeckWorkspaceMode.DECK -> {
+                        BtopTelemetryCockpit(
+                            telemetryFlow = telemetryFlow,
+                            chipName = session.chipName,
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        DeckPageToggleBar(
+                            selectedPage = deckPage,
+                            activeAppName = session.activeAppName,
+                            onSelectPage = { deckPage = it }
+                        )
+                        if (deckPage == 0) {
+                            MacControlDeckView(
+                                controlState = session.systemControl,
+                                onSystemControl = onSystemControl,
+                                onGlobalAction = onGlobalAction,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        } else {
+                            MorphingKeycapGrid(
+                                profile = session.activeProfile,
+                                columns = 2,
+                                feedbackMap = session.actionFeedback,
+                                onKeyPressDown = onKeyPressDown,
+                                onInvokeAction = onInvokeAction,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    DeckWorkspaceMode.APPS -> {
+                        MacAppsView(
+                            apps = session.macApps,
+                            onRefresh = onRefreshApps,
+                            onLaunchApp = onLaunchApp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    }
+
+                    DeckWorkspaceMode.SCREEN -> Unit
                 }
             }
         }
@@ -313,6 +371,97 @@ fun DeckScreen(
         ) {
             SleepStandbyVeil()
         }
+    }
+}
+
+@Composable
+private fun PortraitConsoleHeader(
+    session: DeckSessionState,
+    onSelectMode: (DeckWorkspaceMode) -> Unit,
+    onOpenPairing: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.width(8.dp))
+            ConnectionReadout(session = session, onClick = onOpenPairing)
+        }
+        HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
+    }
+}
+
+@Composable
+private fun DeckPageToggleBar(
+    selectedPage: Int,
+    activeAppName: String,
+    onSelectPage: (Int) -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, shape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        DeckPagePill(
+            code = "01",
+            label = "Control",
+            selected = selectedPage == 0,
+            onClick = { onSelectPage(0) },
+            modifier = Modifier.weight(1f)
+        )
+        DeckPagePill(
+            code = "02",
+            label = "${activeAppName.take(14)} Keys",
+            selected = selectedPage == 1,
+            onClick = { onSelectPage(1) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun DeckPagePill(
+    code: String,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(7.dp)
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .clip(shape)
+            .background(if (selected) DeckColors.SurfaceRaised else Color.Transparent)
+            .border(1.dp, if (selected) DeckColors.HairlineStrong else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = code,
+            color = if (selected) DeckColors.SignalRed else DeckColors.InkMuted,
+            style = TextStyle(fontFamily = DeckFonts.Mono, fontWeight = FontWeight.Medium, fontSize = 10.sp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = if (selected) DeckColors.InkPrimary else DeckColors.InkSecondary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -368,67 +517,6 @@ private fun SleepStandbyVeil() {
 }
 
 @Composable
-private fun WorkspaceRightPane(
-    session: DeckSessionState,
-    columns: Int,
-    onKeyPressDown: () -> Unit,
-    onInvokeAction: (DeckAction) -> Unit,
-    onRefreshApps: () -> Unit,
-    onLaunchApp: (MacAppItem) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    when (session.workspaceMode) {
-        DeckWorkspaceMode.DECK -> MorphingKeycapGrid(
-            profile = session.activeProfile,
-            columns = columns,
-            feedbackMap = session.actionFeedback,
-            onKeyPressDown = onKeyPressDown,
-            onInvokeAction = onInvokeAction,
-            modifier = modifier
-        )
-
-        DeckWorkspaceMode.APPS -> MacAppsView(
-            apps = session.macApps,
-            onRefresh = onRefreshApps,
-            onLaunchApp = onLaunchApp,
-            modifier = modifier
-        )
-
-        DeckWorkspaceMode.SCREEN -> Unit
-    }
-}
-
-@Composable
-private fun DeckHeaderBar(
-    session: DeckSessionState,
-    onSelectMode: (DeckWorkspaceMode) -> Unit,
-    onOpenPairing: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
-                ConnectionReadout(session = session, onClick = onOpenPairing)
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(DeckColors.Hairline)
-        )
-    }
-}
-
-@Composable
 private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Modifier) {
     val activeIcon = remember(session.activeBundleId, session.macApps) {
         session.macApps.firstOrNull {
@@ -446,25 +534,27 @@ private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Mod
             iconBase64 = activeIcon,
             size = 24.dp
         )
-        Text(
-            text = session.activeAppName,
-            color = DeckColors.InkPrimary,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
-            letterSpacing = (-0.3).sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (!session.toastMessage.isNullOrBlank()) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
-                text = session.toastMessage,
-                color = DeckColors.InkSecondary,
-                fontFamily = DeckFonts.Mono,
-                fontSize = 11.sp,
+                text = session.activeAppName,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = (-0.3).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (!session.toastMessage.isNullOrBlank()) {
+                Text(
+                    text = session.toastMessage,
+                    color = DeckColors.InkSecondary,
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -477,33 +567,41 @@ private fun HeaderNavTabs(
     val pillShape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
+            .fillMaxWidth()
             .clip(pillShape)
             .background(DeckColors.SurfaceRecessed)
             .border(1.dp, DeckColors.Hairline, pillShape)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK) { onSelectMode(DeckWorkspaceMode.DECK) }
-        QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN) { onSelectMode(DeckWorkspaceMode.SCREEN) }
-        QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS) { onSelectMode(DeckWorkspaceMode.APPS) }
+        QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK, Modifier.weight(1f)) {
+            onSelectMode(DeckWorkspaceMode.DECK)
+        }
+        QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN, Modifier.weight(1f)) {
+            onSelectMode(DeckWorkspaceMode.SCREEN)
+        }
+        QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS, Modifier.weight(1f)) {
+            onSelectMode(DeckWorkspaceMode.APPS)
+        }
     }
 }
 
-/**
- * Nothing-style inverted hardware segmented switch:
- * Crisp stark-white active capsule with pitch-black text and a tiny Nothing Red indicator dot.
- */
 @Composable
-private fun QuietNavTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun QuietNavTab(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(7.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(shape)
             .background(if (selected) DeckColors.SurfaceInverted else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selected) {
@@ -513,6 +611,7 @@ private fun QuietNavTab(label: String, selected: Boolean, onClick: () -> Unit) {
                     .clip(CircleShape)
                     .background(DeckColors.SignalRed)
             )
+            Spacer(modifier = Modifier.width(5.dp))
         }
         Text(
             text = label,
@@ -532,7 +631,7 @@ private fun ConnectionReadout(session: DeckSessionState, onClick: () -> Unit) {
             DeckColors.SemanticPositive to rtt
         }
         ConnectionPhase.CONNECTING -> DeckColors.SemanticCaution to "Connecting"
-        ConnectionPhase.AWAITING_PIN -> DeckColors.Ember to "Enter pin"
+        ConnectionPhase.AWAITING_PIN -> DeckColors.SignalRed to "Enter pin"
         ConnectionPhase.DISCONNECTED -> DeckColors.InkMuted to "Pair"
     }
     val shape = RoundedCornerShape(8.dp)
@@ -542,7 +641,7 @@ private fun ConnectionReadout(session: DeckSessionState, onClick: () -> Unit) {
             .background(DeckColors.Surface)
             .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -620,15 +719,21 @@ private fun MorphingKeycapGrid(
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Preview(
-    name = "Galaxy S25 Landscape Dock",
-    widthDp = 780,
-    heightDp = 360,
+    name = "Galaxy S25 Portrait Control Console",
+    widthDp = 360,
+    heightDp = 780,
     showBackground = true,
-    backgroundColor = 0xFF0A0A0B
+    backgroundColor = 0xFF000000
 )
 @Composable
-fun DeckScreenLandscapePreview() {
+fun DeckScreenPortraitPreview() {
     PhoneDeckTheme {
         val fakeTelemetry = remember { MutableStateFlow(TelemetryFrame()) }
         val fakeScreen = remember { MutableStateFlow<ScreenVideoFrame?>(null) }
@@ -636,8 +741,8 @@ fun DeckScreenLandscapePreview() {
         DeckScreen(
             session = DeckSessionState(
                 phase = ConnectionPhase.CONNECTED,
-                transportLabel = "Wi-Fi",
-                rttMs = 3,
+                transportLabel = "USB",
+                rttMs = 5,
                 activeAppName = "Brave Browser",
                 activeProfile = DefaultDemoProfiles.browserProfile
             ),
@@ -646,6 +751,8 @@ fun DeckScreenLandscapePreview() {
             screenStatsFlow = fakeStats,
             onKeyPressDown = {},
             onInvokeAction = {},
+            onSystemControl = { _, _, _ -> },
+            onGlobalAction = {},
             onSelectMode = {},
             onOpenPairing = {},
             onSelectBrowser = {},

@@ -20,6 +20,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var pairedDevices: [PairedDeviceInfo] = []
     public private(set) var permissions: PermissionStatus = PermissionChecker.currentStatus()
     public private(set) var lastTelemetry: TelemetryPayload?
+    private var lastSystemControlState: SystemControlStatePayload?
     public private(set) var serverError: String?
 
     public let hardware: HostHardwareInfo
@@ -299,6 +300,11 @@ public final class DaemonCoordinator: DeckServerDelegate {
                 self.lastTelemetry = sample
                 if clientCount > 0 {
                     await self.server.broadcastTelemetry(sample)
+                    let sysState = MacSystemControlBridge.currentState()
+                    if sysState != self.lastSystemControlState {
+                        self.lastSystemControlState = sysState
+                        await self.server.broadcastSystemControlState(sysState)
+                    }
                 }
                 let sleepMs = clientCount > 0 ? activeIntervalMs : 1000
                 try? await Task.sleep(for: .milliseconds(sleepMs))
