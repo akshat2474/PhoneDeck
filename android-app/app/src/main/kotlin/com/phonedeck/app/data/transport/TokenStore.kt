@@ -5,17 +5,132 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.util.Locale
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class SavedMacDevice(
+    val id: String,
+    val hostName: String,
+    val chipName: String = "Apple Silicon",
+    val lanHost: String? = null,
+    val port: Int = TokenStore.DEFAULT_PORT,
+    val lastTransport: String = "USB",
+    val lastConnectedAtMs: Long = 0L,
+    val encryptedToken: String = ""
+)
+
+data class ResolvedEndpoint(
+    val host: String,
+    val port: Int,
+    val fromBonjour: Boolean
+)
 
 /**
- * Stores pairing metadata and encrypts the persistent HMAC token using Android Keystore AES-GCM.
+ * Pure, testable helpers for saved Mac deduplication, recency sorting, and USB -> LAN resolution.
+ */
+object SavedDeviceRegistry {
+    const val LEGACY_MIGRATED_ID = "__legacy_migrated__"
+
+    fun normalizeId(hostName: String, fallbackHost: String): String {
+        val trimmed = hostName.trim()
+        val key = if (trimmed.isNotEmpty()) trimmed else fallbackHost.trim()
+        return key.lowercase(Locale.ROOT)
+    }
+
+    fun sanitizeLanHost(candidate: String?): String? {
+        val trimmed = candidate?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (trimmed == TokenStore.USB_LOOPBACK_HOST || trimmed.equals("localhost", ignoreCase = true)) {
+            return null
+        }
+        return trimmed
+    }
+
+    fun upsert(existing: List<SavedMacDevice>, incoming: SavedMacDevice): List<SavedMacDevice> {
+        val incomingLan = sanitizeLanHost(incoming.lanHost)
+        val matched = existing.firstOrNull { item ->
+            item.id == incoming.id ||
+                item.id == LEGACY_MIGRATED_ID ||
+                (incomingLan != null && sanitizeLanHost(item.lanHost) == incomingLan && item.hostName == item.lanHost)
+        }
+        val merged = incoming.copy(
+            lanHost = incomingLan ?: sanitizeLanHost(matched?.lanHost),
+            encryptedToken = incoming.encryptedToken.ifEmpty { matched?.encryptedToken.orEmpty() }
+        )
+        val retained = existing.filterNot { item ->
+            item.id == incoming.id ||
+                item.id == LEGACY_MIGRATED_ID ||
+                (matched != null && item.id == matched.id)
+        }
+        return (listOf(merged) + retained).sortedByDescending { it.lastConnectedAtMs }
+    }
+
+    fun resolveLanCandidate(
+        device: SavedMacDevice,
+        discovered: List<DiscoveredMac>
+    ): ResolvedEndpoint? {
+        val liveByName = discovered.firstOrNull { mac ->
+            mac.name.equals(device.hostName, ignoreCase = true)
+        }
+        if (liveByName != null) {
+            return ResolvedEndpoint(host = liveByName.host, port = liveByName.port, fromBonjour = true)
+        }
+
+        val savedLan = sanitizeLanHost(device.lanHost)
+        val liveByHost = if (savedLan != null) {
+            discovered.firstOrNull { it.host == savedLan }
+        } else {
+            null
+        }
+        if (liveByHost != null) {
+            return ResolvedEndpoint(host = liveByHost.host, port = liveByHost.port, fromBonjour = true)
+        }
+
+        if (savedLan != null) {
+            return ResolvedEndpoint(host = savedLan, port = device.port, fromBonjour = false)
+        }
+
+        if (device.id == LEGACY_MIGRATED_ID && discovered.size == 1) {
+            val only = discovered.first()
+            return ResolvedEndpoint(host = only.host, port = only.port, fromBonjour = true)
+        }
+        return null
+    }
+
+    fun isLiveOnLan(device: SavedMacDevice, discovered: List<DiscoveredMac>): Boolean {
+        val savedLan = sanitizeLanHost(device.lanHost)
+        return discovered.any { mac ->
+            mac.name.equals(device.hostName, ignoreCase = true) ||
+                (savedLan != null && mac.host == savedLan)
+        }
+    }
+
+    fun nearbyUnsaved(
+        saved: List<SavedMacDevice>,
+        discovered: List<DiscoveredMac>
+    ): List<DiscoveredMac> = discovered.filter { mac ->
+        saved.none { existing ->
+            existing.hostName.equals(mac.name, ignoreCase = true) ||
+                sanitizeLanHost(existing.lanHost) == mac.host
+        }
+    }
+}
+
+/**
+ * Stores pairing metadata, a deduplicated multi-Mac saved device list, and encrypts
+ * each Mac's persistent HMAC token using Android Keystore AES-GCM.
  */
 class TokenStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
 
     val deviceId: String = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
         prefs.edit().putString(KEY_DEVICE_ID, it).apply()
@@ -32,6 +147,56 @@ class TokenStore(context: Context) {
         set(value) {
             prefs.edit().putInt(KEY_PORT, value).apply()
         }
+
+    fun listSavedDevices(): List<SavedMacDevice> {
+        val raw = prefs.getString(KEY_SAVED_DEVICES, null)
+        if (!raw.isNullOrBlank()) {
+            val decoded = runCatching { json.decodeFromString<List<SavedMacDevice>>(raw) }.getOrNull()
+            if (decoded != null) {
+                return decoded.sortedByDescending { it.lastConnectedAtMs }
+            }
+        }
+        return migrateLegacyDeviceIfPresent()
+    }
+
+    fun upsertSavedDevice(
+        hostName: String,
+        chipName: String,
+        lanHost: String?,
+        port: Int,
+        lastTransport: String,
+        token: String,
+        connectedAtMs: Long = System.currentTimeMillis()
+    ): List<SavedMacDevice> {
+        val id = SavedDeviceRegistry.normalizeId(hostName, lanHost ?: lastHost)
+        val encrypted = encrypt(token) ?: ""
+        val incoming = SavedMacDevice(
+            id = id,
+            hostName = hostName.trim().ifEmpty { lanHost ?: "Mac" },
+            chipName = chipName.trim().ifEmpty { "Apple Silicon" },
+            lanHost = SavedDeviceRegistry.sanitizeLanHost(lanHost),
+            port = port,
+            lastTransport = lastTransport,
+            lastConnectedAtMs = connectedAtMs,
+            encryptedToken = encrypted
+        )
+        val updated = SavedDeviceRegistry.upsert(listSavedDevices(), incoming)
+        persistSavedDevices(updated)
+        return updated
+    }
+
+    fun removeSavedDevice(deviceId: String): List<SavedMacDevice> {
+        val updated = listSavedDevices().filterNot { it.id == deviceId }
+        persistSavedDevices(updated)
+        return updated
+    }
+
+    fun readTokenForDevice(device: SavedMacDevice): String? {
+        if (device.encryptedToken.isNotBlank()) {
+            decrypt(device.encryptedToken)?.let { return it }
+        }
+        return readToken()
+    }
 
     fun readToken(): String? {
         val encrypted = prefs.getString(KEY_TOKEN_ENC, null)
@@ -64,6 +229,30 @@ class TokenStore(context: Context) {
         lastHost = host
         lastPort = port
         saveToken(token)
+    }
+
+    private fun migrateLegacyDeviceIfPresent(): List<SavedMacDevice> {
+        val legacyToken = readToken() ?: return emptyList()
+        val encrypted = prefs.getString(KEY_TOKEN_ENC, null) ?: encrypt(legacyToken) ?: ""
+        val lan = SavedDeviceRegistry.sanitizeLanHost(lastHost)
+        val migrated = SavedMacDevice(
+            id = SavedDeviceRegistry.LEGACY_MIGRATED_ID,
+            hostName = lan ?: "Paired Mac",
+            chipName = "Apple Silicon",
+            lanHost = lan,
+            port = lastPort,
+            lastTransport = if (lan == null) "USB" else "LAN",
+            lastConnectedAtMs = System.currentTimeMillis(),
+            encryptedToken = encrypted
+        )
+        val list = listOf(migrated)
+        persistSavedDevices(list)
+        return list
+    }
+
+    private fun persistSavedDevices(devices: List<SavedMacDevice>) {
+        val encoded = runCatching { json.encodeToString(devices) }.getOrNull() ?: return
+        prefs.edit().putString(KEY_SAVED_DEVICES, encoded).apply()
     }
 
     private fun getOrCreateKey(): SecretKey? = runCatching {
@@ -121,5 +310,6 @@ class TokenStore(context: Context) {
         private const val KEY_TOKEN_ENC = "hmac_token_enc"
         private const val KEY_TOKEN_LEGACY = "hmac_token"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_SAVED_DEVICES = "saved_devices_v1"
     }
 }

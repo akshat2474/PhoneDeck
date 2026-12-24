@@ -77,6 +77,7 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
     public let pCoreCount: Int
     public let eCoreCount: Int
     public let totalRamBytes: UInt64
+    public let lanHost: String?
 
     public init(
         token: String,
@@ -84,7 +85,8 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
         chipName: String,
         pCoreCount: Int,
         eCoreCount: Int,
-        totalRamBytes: UInt64
+        totalRamBytes: UInt64,
+        lanHost: String? = nil
     ) {
         self.token = token
         self.hostName = hostName
@@ -92,6 +94,7 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
         self.pCoreCount = pCoreCount
         self.eCoreCount = eCoreCount
         self.totalRamBytes = totalRamBytes
+        self.lanHost = lanHost
     }
 }
 

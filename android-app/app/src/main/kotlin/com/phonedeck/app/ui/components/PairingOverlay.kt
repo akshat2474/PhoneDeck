@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -17,12 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +58,16 @@ fun PairingOverlay(
     var portText by remember(currentPort) { mutableStateOf(currentPort.toString()) }
     var pin by remember { mutableStateOf("") }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = DeckColors.InkPrimary,
+        unfocusedBorderColor = DeckColors.HairlineStrong,
+        focusedTextColor = DeckColors.InkPrimary,
+        unfocusedTextColor = DeckColors.InkPrimary,
+        focusedLabelColor = DeckColors.InkSecondary,
+        unfocusedLabelColor = DeckColors.InkMuted,
+        cursorColor = DeckColors.SignalRed
+    )
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -68,12 +77,12 @@ fun PairingOverlay(
             modifier = Modifier
                 .safeDrawingPadding()
                 .imePadding()
-                .fillMaxWidth(0.88f)
+                .fillMaxWidth(0.92f)
                 .clip(shape)
-                .background(DeckColors.Surface)
+                .background(DeckColors.SurfaceRecessed)
                 .border(1.dp, DeckColors.HairlineStrong, shape)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -81,28 +90,45 @@ fun PairingOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Pair with Mac",
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Editorial,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 22.sp,
-                    letterSpacing = (-0.4).sp
-                )
-                TextButton(onClick = onDemoMode) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "Preview demo",
-                        color = DeckColors.InkSecondary,
+                        text = "PAIR NEW MAC",
+                        color = DeckColors.InkPrimary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            letterSpacing = 0.8.sp
+                        )
+                    )
+                    Text(
+                        text = "Enter 6-digit PIN from Mac menu bar or scan QR",
+                        color = DeckColors.InkMuted,
                         fontFamily = DeckFonts.Interface,
-                        fontSize = 13.sp
+                        fontSize = 11.sp
                     )
                 }
+
+                Text(
+                    text = "DEMO",
+                    color = DeckColors.InkSecondary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(7.dp))
+                        .clickable(onClick = onDemoMode)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
 
             if (!authError.isNullOrBlank()) {
                 Text(
                     text = authError,
-                    color = DeckColors.Ember,
+                    color = DeckColors.SignalRed,
                     fontFamily = DeckFonts.Interface,
                     fontSize = 12.sp
                 )
@@ -113,7 +139,7 @@ fun PairingOverlay(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HostTargetCard(
-                    label = "USB tunnel",
+                    label = "USB",
                     subtitle = "127.0.0.1:7742",
                     selected = host == DeckTransportManager.USB_LOOPBACK_HOST,
                     onClick = {
@@ -137,9 +163,10 @@ fun PairingOverlay(
             OutlinedTextField(
                 value = pin,
                 onValueChange = { if (it.length <= 6) pin = it.filter(Char::isDigit) },
-                label = { Text("6-digit PIN from Mac menu bar") },
+                label = { Text("6-digit PIN") },
                 placeholder = { Text("482910") },
                 singleLine = true,
+                colors = fieldColors,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Done
@@ -150,13 +177,6 @@ fun PairingOverlay(
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
-            )
-
-            Text(
-                text = "Tip: Scan the Mac menu bar QR code with your phone camera to auto-pair, or enter the PIN below.",
-                color = DeckColors.InkMuted,
-                fontFamily = DeckFonts.Interface,
-                fontSize = 11.sp
             )
 
             Row(
@@ -177,6 +197,7 @@ fun PairingOverlay(
                     },
                     label = { Text("Host or phonedeck:// URI") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.weight(1.75f)
                 )
                 OutlinedTextField(
@@ -184,6 +205,7 @@ fun PairingOverlay(
                     onValueChange = { portText = it.filter(Char::isDigit) },
                     label = { Text("Port") },
                     singleLine = true,
+                    colors = fieldColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(0.85f)
                 )
@@ -193,24 +215,43 @@ fun PairingOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DeckColors.Surface)
+                        .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Close", color = DeckColors.InkSecondary, fontFamily = DeckFonts.Interface)
+                    Text(
+                        text = "CLOSE",
+                        color = DeckColors.InkSecondary,
+                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 11.sp)
+                    )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        onConnect(host.trim(), portText.toIntOrNull() ?: 7742, pin.trim())
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DeckColors.InkPrimary,
-                        contentColor = DeckColors.Canvas
-                    ),
-                    shape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DeckColors.SurfaceInverted)
+                        .clickable {
+                            onConnect(host.trim(), portText.toIntOrNull() ?: 7742, pin.trim())
+                        }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Connect", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = "CONNECT",
+                        color = DeckColors.Canvas,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp
+                        )
+                    )
                 }
             }
         }
@@ -228,8 +269,8 @@ private fun HostTargetCard(
     Column(
         modifier = Modifier
             .clip(shape)
-            .background(if (selected) DeckColors.SurfaceRaised else DeckColors.SurfaceRecessed)
-            .border(1.dp, if (selected) DeckColors.Ember else DeckColors.Hairline, shape)
+            .background(if (selected) DeckColors.SurfaceRaised else DeckColors.Surface)
+            .border(1.dp, if (selected) DeckColors.SignalRed else DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -246,7 +287,7 @@ private fun HostTargetCard(
             color = DeckColors.InkMuted,
             style = TextStyle(
                 fontFamily = DeckFonts.Mono,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontFeatureSettings = "tnum"
             )
         )

@@ -72,6 +72,7 @@ import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
 import com.phonedeck.app.ui.components.BtopTelemetryCockpit
+import com.phonedeck.app.ui.components.ConnectionLauncherView
 import com.phonedeck.app.ui.components.DotMatrixText
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppIcon
@@ -102,6 +103,8 @@ fun DeckRoute(
     val session by transport.deckState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showPairingDialog by remember { mutableStateOf(false) }
+    var pairingHostOverride by remember { mutableStateOf<String?>(null) }
+    var pairingPortOverride by remember { mutableStateOf<Int?>(null) }
     var showSpotlightDialog by remember { mutableStateOf(false) }
     var showTerminalDialog by remember { mutableStateOf(false) }
 
@@ -119,10 +122,10 @@ fun DeckRoute(
         }
     }
 
-    // Deck & Apps stay comfortable vertical portrait; Mac Screen share locks strictly to horizontal landscape.
-    LaunchedEffect(session.workspaceMode) {
+    // Connection Launcher, Deck & Apps stay vertical portrait; Mac Screen locks strictly to landscape.
+    LaunchedEffect(session.workspaceMode, session.showDevicePicker) {
         val activity = context.findActivity() ?: return@LaunchedEffect
-        val targetOrientation = if (session.workspaceMode == DeckWorkspaceMode.SCREEN) {
+        val targetOrientation = if (!session.showDevicePicker && session.workspaceMode == DeckWorkspaceMode.SCREEN) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -138,16 +141,51 @@ fun DeckRoute(
 
     LaunchedEffect(session.phase) {
         if (session.phase == ConnectionPhase.AWAITING_PIN) {
+            pairingHostOverride = session.host
+            pairingPortOverride = session.port
             showPairingDialog = true
         }
     }
 
     DisplayRefreshRateEffect(
-        keepScreenOn = session.phase == ConnectionPhase.CONNECTED && session.macAwake,
-        immersiveMode = session.workspaceMode == DeckWorkspaceMode.SCREEN
+        keepScreenOn = !session.showDevicePicker && session.phase == ConnectionPhase.CONNECTED && session.macAwake,
+        immersiveMode = !session.showDevicePicker && session.workspaceMode == DeckWorkspaceMode.SCREEN
     )
 
-    DeckScreen(
+    if (session.showDevicePicker) {
+        ConnectionLauncherView(
+            savedDevices = session.savedDevices,
+            discoveredMacs = session.discoveredMacs,
+            connectingDeviceId = session.connectingDeviceId,
+            connectionStatusDetail = session.connectionStatusDetail,
+            authError = session.authError,
+            onConnectSavedDevice = { device ->
+                haptics.keyPress()
+                transport.connectToSavedDevice(device)
+            },
+            onRemoveSavedDevice = { deviceId ->
+                haptics.portKilled()
+                transport.removeSavedDevice(deviceId)
+            },
+            onPairNearbyMac = { mac ->
+                haptics.keyPress()
+                pairingHostOverride = mac.host
+                pairingPortOverride = mac.port
+                showPairingDialog = true
+            },
+            onOpenManualPairing = {
+                haptics.keyPress()
+                pairingHostOverride = DeckTransportManager.USB_LOOPBACK_HOST
+                pairingPortOverride = DeckTransportManager.DEFAULT_PORT
+                showPairingDialog = true
+            },
+            onDemoMode = {
+                haptics.keyPress()
+                transport.startDemoMode()
+            }
+        )
+    } else {
+        DeckScreen(
         session = session,
         telemetryFlow = transport.telemetryState,
         screenFrameFlow = transport.screenFrameState,
@@ -189,7 +227,10 @@ fun DeckRoute(
             haptics.keyPress()
             transport.setWorkspaceMode(mode)
         },
-        onOpenPairing = { showPairingDialog = true },
+        onOpenPairing = {
+            haptics.keyPress()
+            transport.openDevicePicker()
+        },
         onSelectBrowser = { browser -> transport.queryBrowserTabs(browser) },
         onFocusTab = { tab ->
             haptics.keyPress()
@@ -235,7 +276,8 @@ fun DeckRoute(
             transport.launchMacApp(bundleId = app.bundleId, name = app.name)
             transport.setWorkspaceMode(DeckWorkspaceMode.DECK)
         }
-    )
+        )
+    }
 
     if (session.showPortSheet) {
         KillPortSheet(
@@ -282,12 +324,14 @@ fun DeckRoute(
 
     if (showPairingDialog) {
         PairingOverlay(
-            currentHost = session.host,
-            currentPort = session.port,
+            currentHost = pairingHostOverride ?: session.host,
+            currentPort = pairingPortOverride ?: session.port,
             authError = session.authError,
             discoveredMacs = session.discoveredMacs,
             onConnect = { host, port, pin ->
                 showPairingDialog = false
+                pairingHostOverride = null
+                pairingPortOverride = null
                 if (pin.isEmpty()) {
                     transport.connect(host = host, port = port)
                 } else {
@@ -296,9 +340,15 @@ fun DeckRoute(
             },
             onDemoMode = {
                 showPairingDialog = false
+                pairingHostOverride = null
+                pairingPortOverride = null
                 transport.startDemoMode()
             },
-            onDismiss = { showPairingDialog = false }
+            onDismiss = {
+                showPairingDialog = false
+                pairingHostOverride = null
+                pairingPortOverride = null
+            }
         )
     }
 }
@@ -705,7 +755,8 @@ private fun QuietNavTab(
 private fun ConnectionReadout(session: DeckSessionState, onClick: () -> Unit) {
     val (dotColor, label) = when (session.phase) {
         ConnectionPhase.CONNECTED -> {
-            val rtt = session.rttMs?.let { "${it}ms" } ?: session.transportLabel
+            val tag = if (session.transportLabel == "Wi-Fi") "LAN" else session.transportLabel
+            val rtt = session.rttMs?.let { "$tag · ${it}ms" } ?: tag
             DeckColors.SemanticPositive to rtt
         }
         ConnectionPhase.CONNECTING -> DeckColors.SemanticCaution to "Connecting"

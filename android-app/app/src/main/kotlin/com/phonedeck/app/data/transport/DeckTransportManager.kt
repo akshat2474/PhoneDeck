@@ -129,6 +129,10 @@ data class DeckSessionState(
     val toastMessage: String? = null,
     val authError: String? = null,
     val discoveredMacs: List<DiscoveredMac> = emptyList(),
+    val savedDevices: List<SavedMacDevice> = emptyList(),
+    val showDevicePicker: Boolean = true,
+    val connectingDeviceId: String? = null,
+    val connectionStatusDetail: String? = null,
     val demoMode: Boolean = false
 )
 
@@ -184,8 +188,20 @@ class DeckTransportManager(context: Context) {
     private val h264Decoder = H264SurfaceDecoder(scope)
     private val demoController = DemoSessionController(scope)
 
+    private data class SavedDeviceConnectPlan(
+        val device: SavedMacDevice,
+        val token: String?,
+        val attemptingUsb: Boolean
+    )
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .connectTimeout(3000, TimeUnit.MILLISECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
+
+    private val usbProbeClient = OkHttpClient.Builder()
+        .connectTimeout(900, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
@@ -206,6 +222,7 @@ class DeckTransportManager(context: Context) {
     private var reconnectJob: Job? = null
     private var pendingLaunchFocusJob: Job? = null
     private var pendingSharedUrl: String? = null
+    private var activePlan: SavedDeviceConnectPlan? = null
     private var reconnectAttempt = 0
     private var targetHost: String = tokenStore.lastHost
     private var targetPort: Int = tokenStore.lastPort
@@ -216,13 +233,19 @@ class DeckTransportManager(context: Context) {
     private val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
     init {
+        val initialSaved = tokenStore.listSavedDevices()
+        _deckState.update {
+            it.copy(
+                savedDevices = initialSaved,
+                showDevicePicker = true
+            )
+        }
         nsdDiscovery.start()
         scope.launch {
             nsdDiscovery.discovered.collect { macs ->
                 _deckState.update { it.copy(discoveredMacs = macs) }
             }
         }
-        autoConnectUsbFirst()
     }
 
     fun setWorkspaceMode(mode: DeckWorkspaceMode) {
@@ -253,8 +276,80 @@ class DeckTransportManager(context: Context) {
         return true
     }
 
-    fun autoConnectUsbFirst() {
+    fun connectToSavedDevice(device: SavedMacDevice) {
         demoController.stop()
+        reconnectJob?.cancel()
+        pingJob?.cancel()
+        socket?.cancel()
+        socket = null
+
+        val savedToken = tokenStore.readTokenForDevice(device)
+        val plan = SavedDeviceConnectPlan(
+            device = device,
+            token = savedToken,
+            attemptingUsb = true
+        )
+        activePlan = plan
+
+        _deckState.update {
+            it.copy(
+                phase = ConnectionPhase.CONNECTING,
+                host = USB_LOOPBACK_HOST,
+                port = device.port,
+                transportLabel = "USB",
+                connectingDeviceId = device.id,
+                connectionStatusDetail = "Trying USB (127.0.0.1:${device.port})...",
+                authError = null,
+                demoMode = false
+            )
+        }
+
+        openSocket(
+            host = USB_LOOPBACK_HOST,
+            port = device.port,
+            pin = null,
+            allowFallback = false,
+            tokenOverride = savedToken,
+            useFastUsbProbe = true
+        )
+    }
+
+    fun openDevicePicker() {
+        stopScreenStream()
+        demoController.stop()
+        reconnectJob?.cancel()
+        pingJob?.cancel()
+        activePlan = null
+        socket?.cancel()
+        socket = null
+        _deckState.update {
+            it.copy(
+                phase = ConnectionPhase.DISCONNECTED,
+                workspaceMode = DeckWorkspaceMode.DECK,
+                rttMs = null,
+                demoMode = false,
+                showDevicePicker = true,
+                connectingDeviceId = null,
+                connectionStatusDetail = null,
+                authError = null,
+                savedDevices = tokenStore.listSavedDevices()
+            )
+        }
+    }
+
+    fun removeSavedDevice(deviceId: String) {
+        val updated = tokenStore.removeSavedDevice(deviceId)
+        _deckState.update { it.copy(savedDevices = updated) }
+    }
+
+    fun autoConnectUsbFirst() {
+        val firstSaved = tokenStore.listSavedDevices().firstOrNull()
+        if (firstSaved != null) {
+            connectToSavedDevice(firstSaved)
+            return
+        }
+        demoController.stop()
+        activePlan = null
         connect(
             host = USB_LOOPBACK_HOST,
             port = DEFAULT_PORT,
@@ -274,26 +369,50 @@ class DeckTransportManager(context: Context) {
         demoController.stop()
         reconnectJob?.cancel()
         pingJob?.cancel()
+        activePlan = null
         socket?.cancel()
+        socket = null
 
-        targetHost = host.trim()
-        targetPort = port
-        pendingPin = pin?.trim()?.takeIf { it.isNotEmpty() }
-
-        val transport = if (targetHost == USB_LOOPBACK_HOST) "USB" else "Wi-Fi"
+        val trimmedHost = host.trim()
+        val transport = if (trimmedHost == USB_LOOPBACK_HOST) "USB" else "Wi-Fi"
         _deckState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTING,
-                host = targetHost,
-                port = targetPort,
+                host = trimmedHost,
+                port = port,
                 transportLabel = transport,
+                connectingDeviceId = null,
+                connectionStatusDetail = "Connecting to $trimmedHost:$port...",
                 authError = null,
                 demoMode = false
             )
         }
 
+        openSocket(
+            host = trimmedHost,
+            port = port,
+            pin = pin,
+            allowFallback = allowFallback,
+            tokenOverride = tokenOverride,
+            useFastUsbProbe = false
+        )
+    }
+
+    private fun openSocket(
+        host: String,
+        port: Int,
+        pin: String?,
+        allowFallback: Boolean,
+        tokenOverride: String?,
+        useFastUsbProbe: Boolean
+    ) {
+        targetHost = host.trim()
+        targetPort = port
+        pendingPin = pin?.trim()?.takeIf { it.isNotEmpty() }
+
         val req = Request.Builder().url("ws://$targetHost:$targetPort").build()
-        socket = client.newWebSocket(req, createSocketListener(allowFallback, tokenOverride))
+        val httpClient = if (useFastUsbProbe) usbProbeClient else client
+        socket = httpClient.newWebSocket(req, createSocketListener(allowFallback, tokenOverride))
     }
 
     fun submitPin(pin: String, host: String, port: Int) {
@@ -654,10 +773,15 @@ class DeckTransportManager(context: Context) {
     fun startDemoMode() {
         reconnectJob?.cancel()
         pingJob?.cancel()
+        activePlan = null
         socket?.cancel()
+        socket = null
         _deckState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTED,
+                showDevicePicker = false,
+                connectingDeviceId = null,
+                connectionStatusDetail = null,
                 demoMode = true,
                 transportLabel = "DEMO",
                 rttMs = 1,
@@ -685,6 +809,7 @@ class DeckTransportManager(context: Context) {
         nsdDiscovery.stop()
         scope.cancel()
         client.dispatcher.executorService.shutdown()
+        usbProbeClient.dispatcher.executorService.shutdown()
     }
 
     private fun requestWorkspaceData(mode: DeckWorkspaceMode) {
@@ -703,6 +828,7 @@ class DeckTransportManager(context: Context) {
 
     private fun createSocketListener(allowFallback: Boolean, tokenOverride: String?) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== socket) return
             reconnectAttempt = 0
             val authPayload = AuthRequestPayload(
                 deviceId = tokenStore.deviceId,
@@ -714,18 +840,22 @@ class DeckTransportManager(context: Context) {
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== socket) return
             handleIncoming(text)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (webSocket !== socket) return
             handleIncomingBinaryPacket(bytes)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (webSocket !== socket) return
             handleSocketClosed(allowFallback = allowFallback)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket !== socket) return
             handleSocketClosed(allowFallback = false)
         }
     }
@@ -773,9 +903,24 @@ class DeckTransportManager(context: Context) {
             true
         }
         is IncomingMessage.AuthError -> {
+            val plan = activePlan
+            if (plan != null && plan.attemptingUsb) {
+                // Another Mac on USB rejected this saved device's token — try this Mac on LAN first.
+                socket?.cancel()
+                socket = null
+                if (fallbackSavedDeviceToLan(plan)) {
+                    return true
+                }
+            }
+            activePlan = null
             val errorText = if (msg.payload.reason == "pin_required") null else msg.payload.message
             _deckState.update {
-                it.copy(phase = ConnectionPhase.AWAITING_PIN, authError = errorText)
+                it.copy(
+                    phase = ConnectionPhase.AWAITING_PIN,
+                    connectingDeviceId = null,
+                    connectionStatusDetail = null,
+                    authError = errorText
+                )
             }
             true
         }
@@ -852,10 +997,50 @@ class DeckTransportManager(context: Context) {
     }
 
     private fun handleAuthOk(payload: AuthOkPayload) {
+        val plan = activePlan
+        if (plan != null && plan.attemptingUsb && !matchesSelectedSavedMac(plan.device, payload.hostName)) {
+            socket?.cancel()
+            socket = null
+            if (!fallbackSavedDeviceToLan(plan)) {
+                activePlan = null
+                _deckState.update {
+                    it.copy(
+                        phase = ConnectionPhase.DISCONNECTED,
+                        connectingDeviceId = null,
+                        connectionStatusDetail = null,
+                        authError = "USB is connected to ${payload.hostName}; ${plan.device.hostName} not found on LAN."
+                    )
+                }
+            }
+            return
+        }
+
+        activePlan = null
+        val transport = if (targetHost == USB_LOOPBACK_HOST) "USB" else "Wi-Fi"
+        val resolvedLanHost = SavedDeviceRegistry.sanitizeLanHost(payload.lanHost)
+            ?: SavedDeviceRegistry.sanitizeLanHost(targetHost)
+            ?: SavedDeviceRegistry.sanitizeLanHost(plan?.device?.lanHost)
+
         tokenStore.saveConnection(host = targetHost, port = targetPort, token = payload.token)
+        val updatedDevices = tokenStore.upsertSavedDevice(
+            hostName = payload.hostName,
+            chipName = payload.chipName,
+            lanHost = resolvedLanHost,
+            port = targetPort,
+            lastTransport = if (targetHost == USB_LOOPBACK_HOST) "USB" else "LAN",
+            token = payload.token
+        )
+
         _deckState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTED,
+                showDevicePicker = false,
+                connectingDeviceId = null,
+                connectionStatusDetail = null,
+                savedDevices = updatedDevices,
+                transportLabel = transport,
+                host = targetHost,
+                port = targetPort,
                 hostName = payload.hostName,
                 chipName = payload.chipName,
                 authError = null
@@ -867,6 +1052,40 @@ class DeckTransportManager(context: Context) {
             pendingSharedUrl = null
             launchMacApp(bundleId = null, name = null, url = shared)
         }
+    }
+
+    private fun matchesSelectedSavedMac(selected: SavedMacDevice, actualHostName: String): Boolean {
+        if (selected.id == SavedDeviceRegistry.LEGACY_MIGRATED_ID) return true
+        return selected.hostName.equals(actualHostName.trim(), ignoreCase = true)
+    }
+
+    private fun fallbackSavedDeviceToLan(plan: SavedDeviceConnectPlan): Boolean {
+        val candidate = SavedDeviceRegistry.resolveLanCandidate(
+            device = plan.device,
+            discovered = _deckState.value.discoveredMacs
+        ) ?: return false
+
+        activePlan = plan.copy(attemptingUsb = false)
+        _deckState.update {
+            it.copy(
+                phase = ConnectionPhase.CONNECTING,
+                host = candidate.host,
+                port = candidate.port,
+                transportLabel = "Wi-Fi",
+                connectingDeviceId = plan.device.id,
+                connectionStatusDetail = "USB unavailable · Trying LAN (${candidate.host})...",
+                authError = null
+            )
+        }
+        openSocket(
+            host = candidate.host,
+            port = candidate.port,
+            pin = null,
+            allowFallback = false,
+            tokenOverride = plan.token,
+            useFastUsbProbe = false
+        )
+        return true
     }
 
     private fun handleActionResult(result: ActionResultPayload) {
@@ -922,11 +1141,40 @@ class DeckTransportManager(context: Context) {
     private fun handleSocketClosed(allowFallback: Boolean) {
         pingJob?.cancel()
         if (_deckState.value.demoMode) return
+
+        val plan = activePlan
+        if (plan != null) {
+            if (plan.attemptingUsb && fallbackSavedDeviceToLan(plan)) {
+                return
+            }
+            activePlan = null
+            val targetLabel = if (plan.attemptingUsb) "USB or LAN" else "USB or LAN ($targetHost)"
+            _deckState.update {
+                it.copy(
+                    phase = ConnectionPhase.DISCONNECTED,
+                    rttMs = null,
+                    connectingDeviceId = null,
+                    connectionStatusDetail = null,
+                    authError = "Couldn't reach ${plan.device.hostName} on $targetLabel. Check PhoneDeck is running on Mac."
+                )
+            }
+            return
+        }
+
         if (allowFallback && tryWifiFallback()) return
         if (_deckState.value.phase == ConnectionPhase.AWAITING_PIN) return
 
-        _deckState.update { it.copy(phase = ConnectionPhase.DISCONNECTED, rttMs = null) }
-        scheduleReconnect()
+        _deckState.update {
+            it.copy(
+                phase = ConnectionPhase.DISCONNECTED,
+                rttMs = null,
+                connectingDeviceId = null,
+                connectionStatusDetail = null
+            )
+        }
+        if (!_deckState.value.showDevicePicker) {
+            scheduleReconnect()
+        }
     }
 
     private fun tryWifiFallback(): Boolean {

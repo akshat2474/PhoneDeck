@@ -37,7 +37,8 @@ data class AuthOkPayload(
     val chipName: String,
     val pCoreCount: Int,
     val eCoreCount: Int,
-    val totalRamBytes: Long
+    val totalRamBytes: Long,
+    val lanHost: String? = null
 )
 
 @Serializable

@@ -396,7 +396,8 @@ public actor WebSocketServer {
                 chipName: hardware.chipName,
                 pCoreCount: hardware.pCoreCount,
                 eCoreCount: hardware.eCoreCount,
-                totalRamBytes: hardware.totalRamBytes
+                totalRamBytes: hardware.totalRamBytes,
+                lanHost: usbOnly ? nil : HostHardwareInfo.detectLocalIPv4()
             )
             send(WireEnvelope(type: .authOk, payload: okPayload), to: session)
             if let snapshot = await delegate?.currentSnapshot() {
