@@ -226,20 +226,25 @@ struct MenuBarView: View {
     }
 
     private var footerActions: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             quietLinkButton("Profiles") { coordinator.openProfilesConfig() }
             quietLinkButton("New PIN") { coordinator.rotatePin() }
             Spacer()
             quietLinkButton("Restart") { coordinator.restartDaemon() }
-            quietLinkButton("Quit") { NSApplication.shared.terminate(nil) }
+            quietLinkButton("Quit") { coordinator.quitDaemon() }
         }
     }
 
     private func quietLinkButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.system(size: 12))
-            .foregroundStyle(MenuPalette.inkSecondary)
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(MenuPalette.inkSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func makeQRCodeImage(from text: String) -> NSImage? {

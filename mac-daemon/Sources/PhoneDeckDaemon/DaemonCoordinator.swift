@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Observation
 import PhoneDeckCore
+import ScreenCaptureKit
 
 /// Coordinates the WebSocket server, FocusObserver, TelemetrySampler, and MenuBar UI state.
 @Observable
@@ -146,10 +147,16 @@ public final class DaemonCoordinator: DeckServerDelegate {
 
     public func requestScreenRecordingPrompt() {
         CGRequestScreenCaptureAccess()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
+        Task { [weak self] in
+            // Triggering ScreenCaptureKit registers PhoneDeck.app in macOS 15+ Screen & System Audio Recording.
+            _ = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            await MainActor.run {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+                self?.refreshPermissions()
+            }
         }
-        refreshPermissions()
     }
 
     public func revealAppInFinder() {
@@ -157,27 +164,47 @@ public final class DaemonCoordinator: DeckServerDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
     }
 
+    public func quitDaemon() {
+        let ws = server
+        Task.detached(priority: .userInitiated) {
+            await ws.stop()
+            Darwin.exit(0)
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.35) {
+            Darwin.exit(0)
+        }
+    }
+
     public func restartDaemon() {
         let bundleURL = Bundle.main.bundleURL
         let isAppBundle = bundleURL.pathExtension == "app"
         let targetPath = isAppBundle ? bundleURL.path : ProcessInfo.processInfo.arguments[0]
+        let oldPid = getpid()
 
-        Task {
-            await server.stop()
-            Self.spawnDetachedRelauncher(targetPath: targetPath, isAppBundle: isAppBundle)
-            await MainActor.run {
-                NSApplication.shared.terminate(nil)
-            }
-        }
+        Self.spawnDetachedRelauncher(targetPath: targetPath, isAppBundle: isAppBundle, oldPid: oldPid)
+        quitDaemon()
     }
 
-    public nonisolated static func spawnDetachedRelauncher(targetPath: String, isAppBundle: Bool) {
+    public nonisolated static func spawnDetachedRelauncher(
+        targetPath: String,
+        isAppBundle: Bool,
+        oldPid: Int32
+    ) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        let cmd = isAppBundle
-            ? "sleep 0.5; pgrep -x PhoneDeckDaemon >/dev/null || /usr/bin/open \"$1\""
-            : "sleep 0.5; pgrep -x PhoneDeckDaemon >/dev/null || (\"$1\" >/dev/null 2>&1 &)"
-        proc.arguments = ["-c", cmd, "--", targetPath]
+        let launchCmd = isAppBundle
+            ? "/usr/bin/open -n \"$1\""
+            : "\"$1\" >/dev/null 2>&1 &"
+        let script = """
+        i=0
+        while kill -0 "$2" 2>/dev/null && [ "$i" -lt 30 ]; do
+            sleep 0.1
+            i=$((i + 1))
+        done
+        sleep 0.2
+        \(launchCmd)
+        """
+        proc.arguments = ["-c", script, "--", targetPath, String(oldPid)]
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

@@ -33,6 +33,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreImage"),
+                .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("SwiftUI")
             ]
         ),
