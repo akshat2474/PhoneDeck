@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+DAEMON_DIR="$ROOT_DIR/mac-daemon"
+DIST_DIR="$ROOT_DIR/dist"
+APP_BUNDLE="$DIST_DIR/PhoneDeck.app"
+
+SCRATCH_DIR="/tmp/phonedeck-swift-build"
+echo "Building PhoneDeckDaemon (release)..."
+cd "$DAEMON_DIR"
+swift build --scratch-path "$SCRATCH_DIR" -c release
+
+BIN_PATH="$(swift build --scratch-path "$SCRATCH_DIR" -c release --show-bin-path)/PhoneDeckDaemon"
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
+
+cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>PhoneDeckDaemon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.phonedeck.daemon</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>PhoneDeck</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>PhoneDeck sends Apple Events to Brave and Google Chrome to copy active tab URLs and toggle tab mute.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PhoneDeck listens on the local network so your Android phone can connect wirelessly as a Stream Deck.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_phonedeck._tcp</string>
+    </array>
+</dict>
+</plist>
+PLIST
+
+xattr -cr "$APP_BUNDLE"
+codesign --force --deep --sign - --identifier com.phonedeck.daemon "$APP_BUNDLE"
+echo "Built and ad-hoc signed: $APP_BUNDLE"
