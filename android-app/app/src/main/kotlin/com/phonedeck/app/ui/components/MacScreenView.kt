@@ -1,0 +1,441 @@
+package com.phonedeck.app.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.phonedeck.app.data.protocol.RemoteInputPayload
+import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
+import com.phonedeck.app.data.transport.ScreenVideoFrame
+import com.phonedeck.app.ui.theme.DeckColors
+import com.phonedeck.app.ui.theme.DeckFonts
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Quiet frameless Mac display viewport with direct touch/drag/scroll control and keyboard strip.
+ */
+@Composable
+fun MacScreenView(
+    frameFlow: StateFlow<ScreenVideoFrame?>,
+    streamStatus: ScreenStreamStatusPayload,
+    onRetryStream: () -> Unit,
+    onRemoteInput: (RemoteInputPayload) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val frameState = frameFlow.collectAsStateWithLifecycle()
+    var dragMode by remember { mutableStateOf(false) }
+    var showKeyboardBar by remember { mutableStateOf(false) }
+    var textDraft by remember { mutableStateOf("") }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val frameShape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .clip(frameShape)
+            .background(Color.Black)
+            .border(1.dp, DeckColors.Hairline, frameShape)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { containerSize = it }
+        ) {
+            MacVideoSurface(
+                frameState = frameState,
+                containerSize = containerSize,
+                dragMode = dragMode,
+                onRemoteInput = onRemoteInput,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (frameState.value == null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = streamStatus.error ?: "Waiting for Mac display",
+                        color = if (streamStatus.error != null) DeckColors.InkPrimary else DeckColors.InkSecondary,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 13.sp
+                    )
+                    Button(
+                        onClick = onRetryStream,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DeckColors.InkPrimary,
+                            contentColor = DeckColors.Canvas
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Start stream", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DeckColors.Canvas.copy(alpha = 0.84f))
+                    .border(1.dp, DeckColors.Hairline, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val frame = frameState.value
+                if (frame != null) {
+                    Text(
+                        text = "${frame.width}×${frame.height} · ${frame.fps} fps",
+                        color = DeckColors.InkSecondary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        )
+                    )
+                }
+                HudControl(
+                    label = if (dragMode) "Drag" else "Touch",
+                    active = dragMode,
+                    onClick = { dragMode = !dragMode }
+                )
+                HudControl(
+                    label = "Right click",
+                    active = false,
+                    onClick = { onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = 0.5, yNorm = 0.5)) }
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (showKeyboardBar) DeckColors.InkPrimary else DeckColors.SurfaceRaised)
+                        .clickable { showKeyboardBar = !showKeyboardBar }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Keyboard,
+                        contentDescription = "Keyboard",
+                        tint = if (showKeyboardBar) DeckColors.Canvas else DeckColors.InkSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        if (showKeyboardBar) {
+            RemoteKeyboardBar(
+                textDraft = textDraft,
+                onTextChange = { textDraft = it },
+                onSendText = {
+                    if (textDraft.isNotEmpty()) {
+                        onRemoteInput(RemoteInputPayload(kind = "text", text = textDraft))
+                        textDraft = ""
+                    }
+                },
+                onSendKey = { key, mods ->
+                    onRemoteInput(RemoteInputPayload(kind = "key", key = key, modifiers = mods))
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MacVideoSurface(
+    frameState: State<ScreenVideoFrame?>,
+    containerSize: IntSize,
+    dragMode: Boolean,
+    onRemoteInput: (RemoteInputPayload) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    fun computeVideoRect(): Rect {
+        val frame = frameState.value ?: return Rect(0f, 0f, containerSize.width.toFloat(), containerSize.height.toFloat())
+        val cw = containerSize.width.toFloat().coerceAtLeast(1f)
+        val ch = containerSize.height.toFloat().coerceAtLeast(1f)
+        val scale = min(cw / frame.width.coerceAtLeast(1), ch / frame.height.coerceAtLeast(1))
+        val drawW = frame.width * scale
+        val drawH = frame.height * scale
+        val left = (cw - drawW) / 2f
+        val top = (ch - drawH) / 2f
+        return Rect(left, top, left + drawW, top + drawH)
+    }
+
+    fun toNormalized(pos: Offset): Pair<Double, Double> {
+        val rect = computeVideoRect()
+        val nx = ((pos.x - rect.left) / rect.width.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
+        val ny = ((pos.y - rect.top) / rect.height.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
+        return nx to ny
+    }
+
+    Canvas(
+        modifier = modifier
+            .pointerInput(dragMode, containerSize) {
+                if (!dragMode) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            val (nx, ny) = toNormalized(offset)
+                            onRemoteInput(RemoteInputPayload(kind = "click", xNorm = nx, yNorm = ny))
+                        },
+                        onDoubleTap = { offset ->
+                            val (nx, ny) = toNormalized(offset)
+                            onRemoteInput(RemoteInputPayload(kind = "double_click", xNorm = nx, yNorm = ny))
+                        },
+                        onLongPress = { offset ->
+                            val (nx, ny) = toNormalized(offset)
+                            onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = nx, yNorm = ny))
+                        }
+                    )
+                }
+            }
+            .pointerInput(dragMode, containerSize) {
+                awaitEachGesture {
+                    handlePointerGesture(
+                        dragMode = dragMode,
+                        toNormalized = ::toNormalized,
+                        onRemoteInput = onRemoteInput
+                    )
+                }
+            }
+    ) {
+        val frame = frameState.value ?: return@Canvas
+        val scale = min(size.width / frame.width.coerceAtLeast(1), size.height / frame.height.coerceAtLeast(1))
+        val dstW = (frame.width * scale).roundToInt().coerceAtLeast(1)
+        val dstH = (frame.height * scale).roundToInt().coerceAtLeast(1)
+        val dstLeft = ((size.width - dstW) / 2f).roundToInt()
+        val dstTop = ((size.height - dstH) / 2f).roundToInt()
+        drawImage(
+            image = frame.bitmap,
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(dstW, dstH)
+        )
+    }
+}
+
+private suspend fun AwaitPointerEventScope.handlePointerGesture(
+    dragMode: Boolean,
+    toNormalized: (Offset) -> Pair<Double, Double>,
+    onRemoteInput: (RemoteInputPayload) -> Unit
+) {
+    val firstDown = awaitFirstDown(requireUnconsumed = false)
+    var lastSingle = firstDown.position
+    var lastMultiCenter: Offset? = null
+
+    if (dragMode) {
+        val (nx, ny) = toNormalized(firstDown.position)
+        onRemoteInput(RemoteInputPayload(kind = "mouse_down", xNorm = nx, yNorm = ny))
+    }
+
+    while (true) {
+        val pressed = awaitPointerEvent().changes.filter { it.pressed }
+        if (pressed.isEmpty()) break
+
+        if (pressed.size >= 2) {
+            lastMultiCenter = handleTwoFingerScroll(pressed, lastMultiCenter, onRemoteInput)
+        } else {
+            lastMultiCenter = null
+            lastSingle = handleSingleFingerMove(pressed.first(), lastSingle, dragMode, toNormalized, onRemoteInput)
+        }
+    }
+
+    if (dragMode) {
+        val (nx, ny) = toNormalized(lastSingle)
+        onRemoteInput(RemoteInputPayload(kind = "mouse_up", xNorm = nx, yNorm = ny))
+    }
+}
+
+private fun handleTwoFingerScroll(
+    pressed: List<PointerInputChange>,
+    previousCenter: Offset?,
+    onRemoteInput: (RemoteInputPayload) -> Unit
+): Offset {
+    val center = Offset(
+        pressed.map { it.position.x }.average().toFloat(),
+        pressed.map { it.position.y }.average().toFloat()
+    )
+    previousCenter?.let { prev ->
+        val dx = (center.x - prev.x) * 1.4
+        val dy = (center.y - prev.y) * 1.4
+        if (abs(dx) > 1.0 || abs(dy) > 1.0) {
+            onRemoteInput(RemoteInputPayload(kind = "scroll", dx = dx, dy = dy))
+        }
+    }
+    pressed.forEach { it.consume() }
+    return center
+}
+
+private fun handleSingleFingerMove(
+    change: PointerInputChange,
+    lastSingle: Offset,
+    dragMode: Boolean,
+    toNormalized: (Offset) -> Pair<Double, Double>,
+    onRemoteInput: (RemoteInputPayload) -> Unit
+): Offset {
+    val pos = change.position
+    if (dragMode) {
+        val (nx, ny) = toNormalized(pos)
+        onRemoteInput(RemoteInputPayload(kind = "mouse_drag", xNorm = nx, yNorm = ny))
+        change.consume()
+        return pos
+    }
+    if ((pos - lastSingle).getDistance() > 14f) {
+        val (nx, ny) = toNormalized(pos)
+        onRemoteInput(RemoteInputPayload(kind = "move", xNorm = nx, yNorm = ny))
+        return pos
+    }
+    return lastSingle
+}
+
+@Composable
+private fun HudControl(label: String, active: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
+    Text(
+        text = label,
+        color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
+        fontFamily = DeckFonts.Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun RemoteKeyboardBar(
+    textDraft: String,
+    onTextChange: (String) -> Unit,
+    onSendText: () -> Unit,
+    onSendKey: (String, List<String>) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(DeckColors.Surface)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = textDraft,
+                onValueChange = onTextChange,
+                placeholder = { Text("Type to Mac", color = DeckColors.InkMuted, fontSize = 13.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSendText() }),
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = onSendText,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DeckColors.InkPrimary,
+                    contentColor = DeckColors.Canvas
+                ),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text("Send", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            QuickKeycap("Esc", Modifier.weight(1f)) { onSendKey("escape", emptyList()) }
+            QuickKeycap("⌘Space", Modifier.weight(1.3f)) { onSendKey("space", listOf("cmd")) }
+            QuickKeycap("⌘Tab", Modifier.weight(1f)) { onSendKey("tab", listOf("cmd")) }
+            QuickKeycap("⌘C", Modifier.weight(0.9f)) { onSendKey("c", listOf("cmd")) }
+            QuickKeycap("⌘V", Modifier.weight(0.9f)) { onSendKey("v", listOf("cmd")) }
+            QuickKeycap("⌘W", Modifier.weight(0.9f)) { onSendKey("w", listOf("cmd")) }
+            QuickKeycap("⌫", Modifier.weight(0.9f)) { onSendKey("delete", emptyList()) }
+            QuickKeycap("↵", Modifier.weight(0.9f)) { onSendKey("return", emptyList()) }
+        }
+    }
+}
+
+@Composable
+private fun QuickKeycap(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .height(32.dp)
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = DeckColors.InkSecondary,
+            fontFamily = DeckFonts.Mono,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp
+        )
+    }
+}

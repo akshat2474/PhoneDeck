@@ -1,0 +1,297 @@
+package com.phonedeck.app.data.protocol
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+
+const val PROTOCOL_VERSION = 1
+
+@Serializable
+data class WireHeader(
+    val v: Int,
+    val type: String,
+    val payload: JsonObject
+)
+
+@Serializable
+data class WireEnvelope<T>(
+    val v: Int = PROTOCOL_VERSION,
+    val type: String,
+    val payload: T
+)
+
+@Serializable
+data class AuthRequestPayload(
+    val deviceId: String,
+    val deviceName: String,
+    val pin: String? = null,
+    val token: String? = null
+)
+
+@Serializable
+data class AuthOkPayload(
+    val token: String,
+    val hostName: String,
+    val chipName: String,
+    val pCoreCount: Int,
+    val eCoreCount: Int,
+    val totalRamBytes: Long
+)
+
+@Serializable
+data class AuthErrorPayload(
+    val reason: String,
+    val message: String
+)
+
+@Serializable
+data class DeckAction(
+    val id: String,
+    val label: String,
+    val subtitle: String? = null,
+    val icon: String,
+    val accentHex: String? = null,
+    val kind: String,
+    val isToggle: Boolean = false
+)
+
+@Serializable
+data class DeckProfile(
+    val id: String,
+    val name: String,
+    val accentHex: String,
+    val bundleIds: List<String>,
+    val columns: Int,
+    val actions: List<DeckAction>
+)
+
+@Serializable
+data class PermissionStatus(
+    val accessibility: Boolean,
+    val automation: Boolean,
+    val screenRecording: Boolean
+)
+
+@Serializable
+data class StateSnapshotPayload(
+    val activeBundleId: String,
+    val activeAppName: String,
+    val macAwake: Boolean,
+    val profile: DeckProfile,
+    val permissions: PermissionStatus,
+    val availableProfiles: List<DeckProfile>
+)
+
+@Serializable
+data class FocusChangedPayload(
+    val bundleId: String,
+    val appName: String,
+    val macAwake: Boolean,
+    val profile: DeckProfile
+)
+
+@Serializable
+data class TelemetryPayload(
+    val cpuTotalPct: Double = 0.0,
+    val pCoreLoads: List<Double> = emptyList(),
+    val eCoreLoads: List<Double> = emptyList(),
+    val ramUsedBytes: Long = 0L,
+    val ramTotalBytes: Long = 1L,
+    val ramPressure: String = "normal",
+    val gpuUtilPct: Double = 0.0,
+    val batteryPct: Int = 100,
+    val batteryCharging: Boolean = false,
+    val batteryWatts: Double = 0.0,
+    val batteryMinutesLeft: Int = -1,
+    val thermalState: String = "nominal",
+    val tsMs: Long = 0L
+)
+
+@Serializable
+data class ActionInvokePayload(
+    val requestId: String,
+    val actionId: String,
+    val profileId: String,
+    val args: Map<String, String> = emptyMap()
+)
+
+@Serializable
+data class ActionResultPayload(
+    val requestId: String,
+    val actionId: String,
+    val ok: Boolean,
+    val message: String,
+    val durationMs: Int,
+    val toggleState: Boolean? = null
+)
+
+@Serializable
+data class QueryPortsPayload(
+    val requestId: String
+)
+
+@Serializable
+data class ListeningPort(
+    val pid: Int,
+    val process: String,
+    val port: Int,
+    val address: String
+)
+
+@Serializable
+data class PortListPayload(
+    val requestId: String,
+    val ports: List<ListeningPort>
+)
+
+@Serializable
+data class KillPortPayload(
+    val requestId: String,
+    val pid: Int,
+    val port: Int,
+    val force: Boolean = false
+)
+
+@Serializable
+data class PingPongPayload(
+    val tsMs: Long
+)
+
+@Serializable
+data class QueryBrowserTabsPayload(
+    val requestId: String,
+    val browser: String? = null
+)
+
+@Serializable
+data class BrowserTabItem(
+    val windowIndex: Int,
+    val tabIndex: Int,
+    val title: String,
+    val url: String,
+    val isActive: Boolean
+)
+
+@Serializable
+data class BrowserTabsPayload(
+    val requestId: String,
+    val browser: String,
+    val tabs: List<BrowserTabItem>
+)
+
+@Serializable
+data class BrowserTabOpPayload(
+    val requestId: String,
+    val browser: String? = null,
+    val op: String,
+    val windowIndex: Int = 1,
+    val tabIndex: Int = 1,
+    val url: String? = null
+)
+
+@Serializable
+data class ScreenStreamStartPayload(
+    val maxWidth: Int = 1280,
+    val fps: Int = 18,
+    val quality: Double = 0.62
+)
+
+@Serializable
+class ScreenStreamStopPayload
+
+@Serializable
+data class ScreenStreamStatusPayload(
+    val streaming: Boolean,
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val error: String? = null
+)
+
+@Serializable
+data class RemoteInputPayload(
+    val kind: String,
+    val xNorm: Double? = null,
+    val yNorm: Double? = null,
+    val dx: Double? = null,
+    val dy: Double? = null,
+    val text: String? = null,
+    val key: String? = null,
+    val modifiers: List<String>? = null
+)
+
+@Serializable
+data class QueryAppsPayload(
+    val requestId: String
+)
+
+@Serializable
+data class MacAppItem(
+    val name: String,
+    val bundleId: String,
+    val isRunning: Boolean,
+    val isFrontmost: Boolean
+)
+
+@Serializable
+data class AppListPayload(
+    val requestId: String,
+    val apps: List<MacAppItem>
+)
+
+@Serializable
+data class LaunchAppPayload(
+    val requestId: String,
+    val bundleId: String? = null,
+    val name: String? = null,
+    val url: String? = null
+)
+
+sealed interface IncomingMessage {
+    data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
+    data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
+    data class StateSnapshot(val payload: StateSnapshotPayload) : IncomingMessage
+    data class FocusChanged(val payload: FocusChangedPayload) : IncomingMessage
+    data class Telemetry(val payload: TelemetryPayload) : IncomingMessage
+    data class ActionResult(val payload: ActionResultPayload) : IncomingMessage
+    data class PortList(val payload: PortListPayload) : IncomingMessage
+    data class BrowserTabs(val payload: BrowserTabsPayload) : IncomingMessage
+    data class ScreenStreamStatus(val payload: ScreenStreamStatusPayload) : IncomingMessage
+    data class AppList(val payload: AppListPayload) : IncomingMessage
+    data class Pong(val payload: PingPongPayload) : IncomingMessage
+    data class Unknown(val type: String) : IncomingMessage
+}
+
+object ProtocolCodec {
+    val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    inline fun <reified T> encode(type: String, payload: T): String {
+        return json.encodeToString(WireEnvelope(v = PROTOCOL_VERSION, type = type, payload = payload))
+    }
+
+    fun decode(raw: String): IncomingMessage? {
+        val header = runCatching { json.decodeFromString<WireHeader>(raw) }.getOrNull() ?: return null
+        if (header.v != PROTOCOL_VERSION) return null
+        return decodeByType(header.type, header.payload)
+    }
+
+    private fun decodeByType(type: String, payload: JsonObject): IncomingMessage = when (type) {
+        "auth_ok" -> IncomingMessage.AuthOk(json.decodeFromJsonElement(payload))
+        "auth_error" -> IncomingMessage.AuthError(json.decodeFromJsonElement(payload))
+        "state_snapshot" -> IncomingMessage.StateSnapshot(json.decodeFromJsonElement(payload))
+        "focus_changed" -> IncomingMessage.FocusChanged(json.decodeFromJsonElement(payload))
+        "telemetry" -> IncomingMessage.Telemetry(json.decodeFromJsonElement(payload))
+        "action_result" -> IncomingMessage.ActionResult(json.decodeFromJsonElement(payload))
+        "port_list" -> IncomingMessage.PortList(json.decodeFromJsonElement(payload))
+        "browser_tabs" -> IncomingMessage.BrowserTabs(json.decodeFromJsonElement(payload))
+        "screen_stream_status" -> IncomingMessage.ScreenStreamStatus(json.decodeFromJsonElement(payload))
+        "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
+        "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
+        else -> IncomingMessage.Unknown(type)
+    }
+}
