@@ -74,6 +74,11 @@ class DeckProtocolTest {
         assertTrue(textFocus!!.payload.isTextInput)
         assertEquals("AXTextField", textFocus.payload.role)
         assertEquals("Search or type URL", textFocus.payload.hint)
+
+        val windowList = ProtocolCodec.decode(readFixture("window_list.json")) as? IncomingMessage.WindowList
+        assertNotNull(windowList)
+        assertEquals(2, windowList!!.payload.windows.size)
+        assertEquals(102L, windowList.payload.windows[0].windowId)
     }
 
     @Test

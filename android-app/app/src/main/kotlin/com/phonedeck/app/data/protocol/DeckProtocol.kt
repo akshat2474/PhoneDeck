@@ -197,6 +197,7 @@ data class ScreenStreamStartPayload(
     val fps: Int = 60,
     val quality: Double = 0.65,
     val displayIndex: Int? = null,
+    val windowId: Long? = null,
     val codec: String? = "h264"
 )
 
@@ -211,8 +212,32 @@ data class ScreenStreamStatusPayload(
     val fps: Int = 0,
     val displayIndex: Int? = null,
     val displayCount: Int? = null,
+    val windowId: Long? = null,
+    val windowTitle: String? = null,
     val codec: String? = null,
     val error: String? = null
+)
+
+@Serializable
+data class QueryWindowsPayload(
+    val requestId: String
+)
+
+@Serializable
+data class MacWindowItem(
+    val windowId: Long,
+    val appName: String,
+    val bundleId: String,
+    val title: String,
+    val width: Int,
+    val height: Int,
+    val isFrontmost: Boolean
+)
+
+@Serializable
+data class WindowListPayload(
+    val requestId: String,
+    val windows: List<MacWindowItem>
 )
 
 @Serializable
@@ -272,6 +297,7 @@ sealed interface IncomingMessage {
     data class BrowserTabs(val payload: BrowserTabsPayload) : IncomingMessage
     data class ScreenStreamStatus(val payload: ScreenStreamStatusPayload) : IncomingMessage
     data class TextInputFocus(val payload: TextInputFocusPayload) : IncomingMessage
+    data class WindowList(val payload: WindowListPayload) : IncomingMessage
     data class AppList(val payload: AppListPayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
@@ -304,6 +330,7 @@ object ProtocolCodec {
         "browser_tabs" -> IncomingMessage.BrowserTabs(json.decodeFromJsonElement(payload))
         "screen_stream_status" -> IncomingMessage.ScreenStreamStatus(json.decodeFromJsonElement(payload))
         "text_input_focus" -> IncomingMessage.TextInputFocus(json.decodeFromJsonElement(payload))
+        "window_list" -> IncomingMessage.WindowList(json.decodeFromJsonElement(payload))
         "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)

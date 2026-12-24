@@ -204,7 +204,11 @@ async def run_e2e(binary: str, port: int = 17755) -> None:
         _ = await ws.recv_type("app_list")
         print(f"[PASS] Mac Apps list ({len(apps_msg['payload']['apps'])} apps) + launch validation")
 
-        # 9. Screen Stream start/stop (120fps H.264) + Remote Input
+        # 9. Query Mac Windows + Screen Stream start/stop (120fps H.264) + Remote Input
+        await ws.send_json({"v": 1, "type": "query_windows", "payload": {"requestId": "win-1"}})
+        win_msg = await ws.recv_type("window_list")
+        assert "windows" in win_msg["payload"], win_msg
+
         await ws.send_json({
             "v": 1, "type": "screen_stream_start",
             "payload": {"maxWidth": 1600, "fps": 120, "quality": 0.65, "displayIndex": 0, "codec": "h264"}

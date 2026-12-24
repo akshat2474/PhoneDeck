@@ -74,7 +74,9 @@ public actor WebSocketServer {
 
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
-        let params = NWParameters.tcp
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
         params.allowLocalEndpointReuse = true
         params.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
@@ -251,6 +253,8 @@ public actor WebSocketServer {
             await handleScreenStreamStart(data, from: session)
         case .screenStreamStop:
             await handleScreenStreamStop(from: session)
+        case .queryWindows:
+            await handleQueryWindows(data, from: session)
         case .remoteInput:
             await handleRemoteInput(data, from: session)
         default:
@@ -367,6 +371,12 @@ public actor WebSocketServer {
         send(WireEnvelope(type: .screenStreamStatus, payload: ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0)), to: session)
     }
 
+    private func handleQueryWindows(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<QueryWindowsPayload>.self, from: data) else { return }
+        let windows = await screenStreamer.listShareableWindows()
+        send(WireEnvelope(type: .windowList, payload: WindowListPayload(requestId: env.payload.requestId, windows: windows)), to: session)
+    }
+
     private func handleRemoteInput(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<RemoteInputPayload>.self, from: data) else { return }
         let ok = await RemoteInputInjector.inject(env.payload)
@@ -444,7 +454,7 @@ public actor WebSocketServer {
     private func broadcastBinaryFrame(_ data: Data) async {
         let isH264 = BinaryFrameCodec.isH264Packet(data)
         let isKeyframe = BinaryFrameCodec.isKeyframePacket(data)
-        let maxInFlight = isH264 ? 4 : 1
+        let maxInFlight = isH264 ? 2 : 1
         var requestKey = false
 
         for session in sessions.values where session.authenticated && session.wantsScreenStream {

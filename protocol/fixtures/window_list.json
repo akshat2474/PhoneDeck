@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "type": "window_list",
+  "payload": {
+    "requestId": "win-001",
+    "windows": [
+      {
+        "windowId": 102,
+        "appName": "Brave Browser",
+        "bundleId": "com.brave.Browser",
+        "title": "PhoneDeck — GitHub",
+        "width": 1512,
+        "height": 949,
+        "isFrontmost": true
+      },
+      {
+        "windowId": 518,
+        "appName": "Antigravity",
+        "bundleId": "com.google.antigravity",
+        "title": "PhoneDeck Workspace",
+        "width": 1374,
+        "height": 902,
+        "isFrontmost": false
+      }
+    ]
+  }
+}

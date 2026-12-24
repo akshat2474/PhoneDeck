@@ -31,15 +31,15 @@ data class ScreenStreamStats(
 )
 
 /**
- * Zero-copy hardware H.264 (AVC) decoder rendering directly onto an Android SurfaceView
- * for smooth 60/120fps Mac screen streaming with minimal latency and zero Bitmap GC churn.
+ * Ultra-low-latency hardware H.264 (AVC) decoder rendering zero-copy onto a Surface/TextureView.
+ * Uses a minimal 2-slot queue + KEY_LOW_LATENCY + KEY_OPERATING_RATE=120 to eliminate frame buffering lag.
  */
 class H264SurfaceDecoder(private val scope: CoroutineScope) {
     private val _stats = MutableStateFlow(ScreenStreamStats())
     val stats: StateFlow<ScreenStreamStats> = _stats.asStateFlow()
 
     private val queue = Channel<H264AccessUnit>(
-        capacity = 12,
+        capacity = 2,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
 
@@ -139,7 +139,7 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
 
         val activeCodec = codec ?: return
         runCatching {
-            val inIdx = activeCodec.dequeueInputBuffer(8_000L)
+            val inIdx = activeCodec.dequeueInputBuffer(4_000L)
             if (inIdx >= 0) {
                 val inBuf = activeCodec.getInputBuffer(inIdx)
                 inBuf?.clear()
@@ -161,7 +161,7 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
         width: Int,
         height: Int
     ) {
-        var outIdx = activeCodec.dequeueOutputBuffer(bufferInfo, 2_000L)
+        var outIdx = activeCodec.dequeueOutputBuffer(bufferInfo, 1_000L)
         while (outIdx >= 0) {
             activeCodec.releaseOutputBuffer(outIdx, true)
             recordRenderedFrame(width, height)
@@ -195,6 +195,7 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
             val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             created.configure(format, surface, null, 0)

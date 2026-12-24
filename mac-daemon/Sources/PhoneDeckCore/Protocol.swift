@@ -24,6 +24,8 @@ public enum MessageType: String, Codable, Sendable {
     case screenStreamStatus = "screen_stream_status"
     case remoteInput = "remote_input"
     case textInputFocus = "text_input_focus"
+    case queryWindows = "query_windows"
+    case windowList = "window_list"
     case queryApps = "query_apps"
     case appList = "app_list"
     case launchApp = "launch_app"
@@ -440,6 +442,7 @@ public struct ScreenStreamStartPayload: Codable, Sendable, Equatable {
     public let fps: Int
     public let quality: Double
     public let displayIndex: Int?
+    public let windowId: UInt32?
     public let codec: String?
 
     public init(
@@ -447,12 +450,14 @@ public struct ScreenStreamStartPayload: Codable, Sendable, Equatable {
         fps: Int = 60,
         quality: Double = 0.65,
         displayIndex: Int? = nil,
+        windowId: UInt32? = nil,
         codec: String? = "h264"
     ) {
         self.maxWidth = maxWidth
         self.fps = fps
         self.quality = quality
         self.displayIndex = displayIndex
+        self.windowId = windowId
         self.codec = codec
     }
 }
@@ -468,6 +473,8 @@ public struct ScreenStreamStatusPayload: Codable, Sendable, Equatable {
     public let fps: Int
     public let displayIndex: Int?
     public let displayCount: Int?
+    public let windowId: UInt32?
+    public let windowTitle: String?
     public let codec: String?
     public let error: String?
 
@@ -478,6 +485,8 @@ public struct ScreenStreamStatusPayload: Codable, Sendable, Equatable {
         fps: Int,
         displayIndex: Int? = nil,
         displayCount: Int? = nil,
+        windowId: UInt32? = nil,
+        windowTitle: String? = nil,
         codec: String? = nil,
         error: String? = nil
     ) {
@@ -487,8 +496,57 @@ public struct ScreenStreamStatusPayload: Codable, Sendable, Equatable {
         self.fps = fps
         self.displayIndex = displayIndex
         self.displayCount = displayCount
+        self.windowId = windowId
+        self.windowTitle = windowTitle
         self.codec = codec
         self.error = error
+    }
+}
+
+public struct QueryWindowsPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+
+    public init(requestId: String) {
+        self.requestId = requestId
+    }
+}
+
+public struct MacWindowItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: UInt32 { windowId }
+    public let windowId: UInt32
+    public let appName: String
+    public let bundleId: String
+    public let title: String
+    public let width: Int
+    public let height: Int
+    public let isFrontmost: Bool
+
+    public init(
+        windowId: UInt32,
+        appName: String,
+        bundleId: String,
+        title: String,
+        width: Int,
+        height: Int,
+        isFrontmost: Bool
+    ) {
+        self.windowId = windowId
+        self.appName = appName
+        self.bundleId = bundleId
+        self.title = title
+        self.width = width
+        self.height = height
+        self.isFrontmost = isFrontmost
+    }
+}
+
+public struct WindowListPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let windows: [MacWindowItem]
+
+    public init(requestId: String, windows: [MacWindowItem]) {
+        self.requestId = requestId
+        self.windows = windows
     }
 }
 

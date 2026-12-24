@@ -17,12 +17,14 @@ import com.phonedeck.app.data.protocol.KillPortPayload
 import com.phonedeck.app.data.protocol.LaunchAppPayload
 import com.phonedeck.app.data.protocol.ListeningPort
 import com.phonedeck.app.data.protocol.MacAppItem
+import com.phonedeck.app.data.protocol.MacWindowItem
 import com.phonedeck.app.data.protocol.PermissionStatus
 import com.phonedeck.app.data.protocol.PingPongPayload
 import com.phonedeck.app.data.protocol.ProtocolCodec
 import com.phonedeck.app.data.protocol.QueryAppsPayload
 import com.phonedeck.app.data.protocol.QueryBrowserTabsPayload
 import com.phonedeck.app.data.protocol.QueryPortsPayload
+import com.phonedeck.app.data.protocol.QueryWindowsPayload
 import com.phonedeck.app.data.protocol.RemoteInputPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStartPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
@@ -114,6 +116,7 @@ data class DeckSessionState(
     val browserName: String = "Brave Browser",
     val browserTabs: List<BrowserTabItem> = emptyList(),
     val macApps: List<MacAppItem> = emptyList(),
+    val macWindows: List<MacWindowItem> = emptyList(),
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
     val preferredStreamFps: Int = 60,
     val textInputFocus: TextInputFocusEvent = TextInputFocusEvent(),
@@ -201,6 +204,7 @@ class DeckTransportManager(context: Context) {
     private var targetPort: Int = tokenStore.lastPort
     private var pendingPin: String? = null
     private var activeDisplayIndex: Int = 0
+    private var activeWindowId: Long? = null
     private val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
     init {
@@ -344,17 +348,45 @@ class DeckTransportManager(context: Context) {
         maxWidth: Int = if (targetHost == USB_LOOPBACK_HOST) 1600 else 1280,
         fps: Int = _deckState.value.preferredStreamFps,
         quality: Double = 0.65,
-        displayIndex: Int = activeDisplayIndex
+        displayIndex: Int = activeDisplayIndex,
+        windowId: Long? = activeWindowId
     ) {
         activeDisplayIndex = displayIndex
+        activeWindowId = windowId
         val req = ScreenStreamStartPayload(
             maxWidth = maxWidth,
             fps = fps,
             quality = quality,
             displayIndex = displayIndex,
+            windowId = windowId,
             codec = "h264"
         )
         socket?.send(ProtocolCodec.encode("screen_stream_start", req))
+    }
+
+    fun selectStreamWindow(windowId: Long?) {
+        activeWindowId = windowId
+        startScreenStream(windowId = windowId)
+    }
+
+    fun queryMacWindows() {
+        val req = QueryWindowsPayload(requestId = UUID.randomUUID().toString())
+        socket?.send(ProtocolCodec.encode("query_windows", req))
+    }
+
+    fun launchAppAndFocusWindow(app: MacAppItem) {
+        launchMacApp(bundleId = app.bundleId, name = app.name)
+        scope.launch {
+            delay(650)
+            queryMacWindows()
+            delay(300)
+            val matched = _deckState.value.macWindows.firstOrNull {
+                it.bundleId.equals(app.bundleId, ignoreCase = true)
+            }
+            if (matched != null) {
+                selectStreamWindow(matched.windowId)
+            }
+        }
     }
 
     fun toggleStreamFps() {
@@ -469,7 +501,11 @@ class DeckTransportManager(context: Context) {
         when (mode) {
             DeckWorkspaceMode.TABS -> queryBrowserTabs()
             DeckWorkspaceMode.APPS -> queryMacApps()
-            DeckWorkspaceMode.SCREEN -> startScreenStream()
+            DeckWorkspaceMode.SCREEN -> {
+                queryMacWindows()
+                queryMacApps()
+                startScreenStream()
+            }
             DeckWorkspaceMode.DECK -> Unit
         }
     }
@@ -606,6 +642,7 @@ class DeckTransportManager(context: Context) {
                     )
                 )
             }
+            is IncomingMessage.WindowList -> _deckState.update { it.copy(macWindows = msg.payload.windows) }
             is IncomingMessage.AppList -> _deckState.update { it.copy(macApps = msg.payload.apps) }
             else -> Unit
         }

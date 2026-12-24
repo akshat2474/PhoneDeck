@@ -166,6 +166,18 @@ fun DeckRoute(
             transport.toggleStreamFps()
         },
         onSwitchDisplay = { transport.switchScreenDisplay() },
+        onRefreshWindows = {
+            transport.queryMacWindows()
+            transport.queryMacApps()
+        },
+        onSelectWindow = { windowId ->
+            haptics.keyPress()
+            transport.selectStreamWindow(windowId)
+        },
+        onLaunchAppInScreen = { app ->
+            haptics.keyPress()
+            transport.launchAppAndFocusWindow(app)
+        },
         onAttachSurface = { surface -> transport.attachVideoSurface(surface) },
         onDetachSurface = { surface -> transport.detachVideoSurface(surface) },
         onRemoteInput = { input -> transport.sendRemoteInput(input) },
@@ -234,6 +246,9 @@ fun DeckScreen(
     onRetryStream: () -> Unit,
     onToggleFps: () -> Unit,
     onSwitchDisplay: () -> Unit,
+    onRefreshWindows: () -> Unit,
+    onSelectWindow: (Long?) -> Unit,
+    onLaunchAppInScreen: (MacAppItem) -> Unit,
     onAttachSurface: (Surface) -> Unit,
     onDetachSurface: (Surface) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
@@ -258,10 +273,15 @@ fun DeckScreen(
                     streamStatus = session.screenStatus,
                     preferredFps = session.preferredStreamFps,
                     textInputFocus = session.textInputFocus,
+                    macWindows = session.macWindows,
+                    macApps = session.macApps,
                     isFullScreenLandscape = true,
                     onRetryStream = onRetryStream,
                     onToggleFps = onToggleFps,
                     onSwitchDisplay = onSwitchDisplay,
+                    onRefreshWindows = onRefreshWindows,
+                    onSelectWindow = onSelectWindow,
+                    onLaunchAppInScreen = onLaunchAppInScreen,
                     onToggleOrientation = onToggleOrientation,
                     onExitFullScreen = { onSelectMode(DeckWorkspaceMode.DECK) },
                     onAttachSurface = onAttachSurface,
@@ -287,10 +307,15 @@ fun DeckScreen(
                         streamStatus = session.screenStatus,
                         preferredFps = session.preferredStreamFps,
                         textInputFocus = session.textInputFocus,
+                        macWindows = session.macWindows,
+                        macApps = session.macApps,
                         isFullScreenLandscape = false,
                         onRetryStream = onRetryStream,
                         onToggleFps = onToggleFps,
                         onSwitchDisplay = onSwitchDisplay,
+                        onRefreshWindows = onRefreshWindows,
+                        onSelectWindow = onSelectWindow,
+                        onLaunchAppInScreen = onLaunchAppInScreen,
                         onToggleOrientation = onToggleOrientation,
                         onExitFullScreen = { onSelectMode(DeckWorkspaceMode.DECK) },
                         onAttachSurface = onAttachSurface,
@@ -772,6 +797,9 @@ fun DeckScreenLandscapePreview() {
             onRetryStream = {},
             onToggleFps = {},
             onSwitchDisplay = {},
+            onRefreshWindows = {},
+            onSelectWindow = {},
+            onLaunchAppInScreen = {},
             onAttachSurface = {},
             onDetachSurface = {},
             onRemoteInput = {},

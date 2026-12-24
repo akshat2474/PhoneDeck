@@ -93,6 +93,14 @@ final class PhoneDeckCoreTests: XCTestCase {
         XCTAssertEqual(textFocus.type, .textInputFocus)
         XCTAssertTrue(textFocus.payload.isTextInput)
         XCTAssertEqual(textFocus.payload.role, "AXTextField")
+
+        let windowList = try decoder.decode(
+            WireEnvelope<WindowListPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("window_list.json"))
+        )
+        XCTAssertEqual(windowList.type, .windowList)
+        XCTAssertEqual(windowList.payload.windows.count, 2)
+        XCTAssertEqual(windowList.payload.windows[0].windowId, 102)
     }
 
     func testProfileMatchingAllTargetApps() async {

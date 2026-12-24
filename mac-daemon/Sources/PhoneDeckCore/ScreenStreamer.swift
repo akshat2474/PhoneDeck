@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreImage
 import CoreMedia
@@ -97,14 +98,16 @@ private final class H264VideoEncoder: @unchecked Sendable {
         )
         guard status == noErr, let created = sessionOpt else { return nil }
 
-        let bitrate = fps >= 90 ? 22_000_000 : (fps >= 50 ? 14_000_000 : 8_000_000)
+        let bitrate = fps >= 90 ? 26_000_000 : (fps >= 50 ? 16_000_000 : 8_000_000)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: (fps * 2) as CFNumber)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 2.0 as CFNumber)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: max(30, Int(Double(fps) * 1.5)) as CFNumber)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 1.5 as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(created)
         self.session = created
     }
@@ -316,12 +319,56 @@ public actor ScreenStreamer {
     private var stream: SCStream?
     private var outputRelay: StreamOutputRelay?
     private let captureQueue = DispatchQueue(label: "com.phonedeck.screen.capture", qos: .userInteractive)
-    private var activeState: (width: Int, height: Int, fps: Int, displayIndex: Int, displayCount: Int, codec: String) = (0, 0, 0, 0, 0, "h264")
+    private var activeState: (
+        width: Int,
+        height: Int,
+        fps: Int,
+        displayIndex: Int,
+        displayCount: Int,
+        windowId: UInt32?,
+        windowTitle: String?,
+        codec: String
+    ) = (0, 0, 0, 0, 0, nil, nil, "h264")
 
     public init() {}
 
     public func requestKeyframe() {
         outputRelay?.requestKeyframe()
+    }
+
+    public func listShareableWindows() async -> [MacWindowItem] {
+        guard let shareable = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else {
+            return []
+        }
+        let frontBundle = await MainActor.run {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        }
+        let ownBundle = Bundle.main.bundleIdentifier ?? "com.phonedeck.daemon"
+
+        let mapped: [MacWindowItem] = shareable.windows.compactMap { win in
+            guard win.isOnScreen,
+                  win.windowLayer == 0,
+                  win.frame.width >= 200,
+                  win.frame.height >= 150,
+                  let owner = win.owningApplication,
+                  owner.bundleIdentifier != ownBundle else { return nil }
+            let appName = owner.applicationName.isEmpty ? owner.bundleIdentifier : owner.applicationName
+            let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return MacWindowItem(
+                windowId: win.windowID,
+                appName: appName,
+                bundleId: owner.bundleIdentifier,
+                title: title.isEmpty ? appName : title,
+                width: Int(win.frame.width.rounded()),
+                height: Int(win.frame.height.rounded()),
+                isFrontmost: owner.bundleIdentifier == frontBundle
+            )
+        }
+
+        return mapped.sorted { lhs, rhs in
+            if lhs.isFrontmost != rhs.isFrontmost { return lhs.isFrontmost }
+            return lhs.appName.localizedCaseInsensitiveCompare(rhs.appName) == .orderedAscending
+        }
     }
 
     public func start(
@@ -337,28 +384,60 @@ public actor ScreenStreamer {
                 return ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0, error: "No Mac display found")
             }
 
-            let requestedIdx = config.displayIndex ?? 0
-            let safeIdx = max(0, min(displays.count - 1, requestedIdx))
-            let display = displays[safeIdx]
-            RemoteInputInjector.setActiveDisplay(display.displayID)
-
             let targetWidth = max(640, min(2048, config.maxWidth)) & ~1
-            let aspect = Double(display.height) / Double(max(1, display.width))
-            let targetHeight = max(360, Int((Double(targetWidth) * aspect).rounded()) & ~1)
             let targetFps = max(5, min(120, config.fps))
             let wantH264 = (config.codec?.lowercased() ?? "h264") == "h264"
+
+            let filter: SCContentFilter
+            let sourceWidth: Double
+            let sourceHeight: Double
+            let safeDisplayIdx: Int
+            let activeWindowId: UInt32?
+            let activeWindowTitle: String?
+
+            if let reqWinId = config.windowId,
+               let targetWin = shareable.windows.first(where: { $0.windowID == reqWinId }) {
+                if let ownerPid = targetWin.owningApplication?.processID {
+                    await MainActor.run {
+                        if let app = NSRunningApplication(processIdentifier: ownerPid) {
+                            app.unhide()
+                            app.activate(options: [.activateAllWindows])
+                        }
+                    }
+                }
+                filter = SCContentFilter(desktopIndependentWindow: targetWin)
+                sourceWidth = max(200.0, Double(targetWin.frame.width))
+                sourceHeight = max(150.0, Double(targetWin.frame.height))
+                safeDisplayIdx = 0
+                activeWindowId = targetWin.windowID
+                let title = (targetWin.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                activeWindowTitle = title.isEmpty ? (targetWin.owningApplication?.applicationName ?? "Window") : title
+                RemoteInputInjector.setActiveWindow(id: targetWin.windowID, fallbackFrame: targetWin.frame)
+            } else {
+                let requestedIdx = config.displayIndex ?? 0
+                safeDisplayIdx = max(0, min(displays.count - 1, requestedIdx))
+                let display = displays[safeDisplayIdx]
+                filter = SCContentFilter(display: display, excludingWindows: [])
+                sourceWidth = Double(max(1, display.width))
+                sourceHeight = Double(max(1, display.height))
+                activeWindowId = nil
+                activeWindowTitle = nil
+                RemoteInputInjector.setActiveDisplay(display.displayID)
+            }
+
+            let aspect = sourceHeight / sourceWidth
+            let targetHeight = max(360, Int((Double(targetWidth) * aspect).rounded()) & ~1)
 
             let encoder = wantH264
                 ? H264VideoEncoder(width: targetWidth, height: targetHeight, fps: targetFps, onEncodedFrame: onFrame)
                 : nil
             let effectiveCodec = encoder != nil ? "h264" : "jpeg"
 
-            let filter = SCContentFilter(display: display, excludingWindows: [])
             let streamConfig = SCStreamConfiguration()
             streamConfig.width = targetWidth
             streamConfig.height = targetHeight
             streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(targetFps))
-            streamConfig.queueDepth = targetFps >= 60 ? 5 : 3
+            streamConfig.queueDepth = 2
             streamConfig.showsCursor = true
             streamConfig.pixelFormat = encoder != nil
                 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -371,14 +450,16 @@ public actor ScreenStreamer {
 
             self.stream = scStream
             self.outputRelay = relay
-            self.activeState = (targetWidth, targetHeight, targetFps, safeIdx, displays.count, effectiveCodec)
+            self.activeState = (targetWidth, targetHeight, targetFps, safeDisplayIdx, displays.count, activeWindowId, activeWindowTitle, effectiveCodec)
             return ScreenStreamStatusPayload(
                 streaming: true,
                 width: targetWidth,
                 height: targetHeight,
                 fps: targetFps,
-                displayIndex: safeIdx,
+                displayIndex: safeDisplayIdx,
                 displayCount: displays.count,
+                windowId: activeWindowId,
+                windowTitle: activeWindowTitle,
                 codec: effectiveCodec
             )
         } catch {
@@ -401,7 +482,7 @@ public actor ScreenStreamer {
         outputRelay?.stopEncoder()
         stream = nil
         outputRelay = nil
-        activeState = (0, 0, 0, 0, 0, "h264")
+        activeState = (0, 0, 0, 0, 0, nil, nil, "h264")
         RemoteInputInjector.setActiveDisplay(CGMainDisplayID())
     }
 
@@ -413,6 +494,8 @@ public actor ScreenStreamer {
             fps: activeState.fps,
             displayIndex: stream != nil ? activeState.displayIndex : nil,
             displayCount: stream != nil ? activeState.displayCount : nil,
+            windowId: stream != nil ? activeState.windowId : nil,
+            windowTitle: stream != nil ? activeState.windowTitle : nil,
             codec: stream != nil ? activeState.codec : nil
         )
     }

@@ -7,8 +7,13 @@ import os
 /// Translates normalized phone touch/trackpad/keyboard gestures into native macOS CGEvents
 /// and inspects macOS Accessibility focus after clicks to detect editable text fields.
 public enum RemoteInputInjector {
+    private enum TargetSurface: Sendable {
+        case display(CGDirectDisplayID)
+        case window(id: CGWindowID, fallbackFrame: CGRect)
+    }
+
     private typealias InputHandler = @Sendable (RemoteInputPayload) async -> Bool
-    private static let activeDisplayLock = OSAllocatedUnfairLock<CGDirectDisplayID>(initialState: CGMainDisplayID())
+    private static let targetSurfaceLock = OSAllocatedUnfairLock<TargetSurface>(initialState: .display(CGMainDisplayID()))
     private static let manualAxPidsLock = OSAllocatedUnfairLock<Set<pid_t>>(initialState: [])
 
     private static let editableRoles: Set<String> = [
@@ -53,11 +58,35 @@ public enum RemoteInputInjector {
     ]
 
     public static func setActiveDisplay(_ displayId: CGDirectDisplayID) {
-        activeDisplayLock.withLock { $0 = displayId }
+        targetSurfaceLock.withLock { $0 = .display(displayId) }
     }
 
-    public static func activeDisplayId() -> CGDirectDisplayID {
-        activeDisplayLock.withLock { $0 }
+    public static func setActiveWindow(id: CGWindowID, fallbackFrame: CGRect) {
+        targetSurfaceLock.withLock { $0 = .window(id: id, fallbackFrame: fallbackFrame) }
+    }
+
+    public static func activeTargetBounds() -> CGRect {
+        let target = targetSurfaceLock.withLock { $0 }
+        switch target {
+        case .display(let displayId):
+            return CGDisplayBounds(displayId)
+        case .window(let windowId, let fallbackFrame):
+            return lookupLiveWindowFrame(windowId: windowId) ?? fallbackFrame
+        }
+    }
+
+    private static func lookupLiveWindowFrame(windowId: CGWindowID) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId) as? [[String: Any]],
+              let first = list.first,
+              let boundsDict = first[kCGWindowBounds as String] as? NSDictionary else {
+            return nil
+        }
+        var rect = CGRect.zero
+        guard CGRectMakeWithDictionaryRepresentation(boundsDict, &rect),
+              rect.width >= 50, rect.height >= 50 else {
+            return nil
+        }
+        return rect
     }
 
     public static func inject(_ payload: RemoteInputPayload) async -> Bool {
@@ -101,7 +130,7 @@ public enum RemoteInputInjector {
         yNorm: Double?,
         bounds: CGRect? = nil
     ) -> CGPoint {
-        let targetBounds = bounds ?? CGDisplayBounds(activeDisplayId())
+        let targetBounds = bounds ?? activeTargetBounds()
         let nx = min(1.0, max(0.0, xNorm ?? 0.5))
         let ny = min(1.0, max(0.0, yNorm ?? 0.5))
         return CGPoint(
