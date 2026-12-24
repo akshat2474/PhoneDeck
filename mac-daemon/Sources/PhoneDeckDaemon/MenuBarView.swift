@@ -23,16 +23,21 @@ struct MenuBarView: View {
             pairingSection
             hairlineDivider
             contextSection
+            if !coordinator.pairedDevices.isEmpty {
+                hairlineDivider
+                pairedDevicesSection
+            }
             hairlineDivider
             permissionsSection
             hairlineDivider
             footerActions
         }
         .padding(16)
-        .frame(width: 312)
+        .frame(width: 320)
         .background(MenuPalette.canvas)
         .preferredColorScheme(.dark)
-        .onAppear { coordinator.refreshPermissions() }
+        .onAppear { coordinator.setMenuBarVisible(true) }
+        .onDisappear { coordinator.setMenuBarVisible(false) }
     }
 
     private var hairlineDivider: some View {
@@ -65,36 +70,52 @@ struct MenuBarView: View {
 
     private var connectionLabel: String {
         let count = coordinator.connectedClients.count
-        if count == 0 { return "Listening" }
+        if count == 0 { return coordinator.usbOnly ? "USB only" : "Listening" }
         return count == 1 ? "1 connected" : "\(count) connected"
     }
 
     private var pairingSection: some View {
-        HStack(spacing: 14) {
-            if let qr = makeQRCodeImage(from: coordinator.pairingURI) {
-                Image(nsImage: qr)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 80, height: 80)
-                    .padding(4)
-                    .background(MenuPalette.inkPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                if let qr = makeQRCodeImage(from: coordinator.pairingURI) {
+                    Image(nsImage: qr)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 80, height: 80)
+                        .padding(4)
+                        .background(MenuPalette.inkPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Pairing PIN (auto-rotates)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MenuPalette.inkMuted)
+                    Text(coordinator.pin)
+                        .font(.system(size: 22, weight: .medium, design: .monospaced))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                        .textSelection(.enabled)
+                    Text("\(coordinator.pairingHost):\(coordinator.port)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                    Text("USB · adb reverse tcp:\(coordinator.port)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(MenuPalette.inkMuted)
+                }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Pairing PIN")
+
+            HStack {
+                Text("USB-only loopback (disable LAN)")
                     .font(.system(size: 11))
-                    .foregroundStyle(MenuPalette.inkMuted)
-                Text(coordinator.pin)
-                    .font(.system(size: 22, weight: .medium, design: .monospaced))
-                    .foregroundStyle(MenuPalette.inkPrimary)
-                    .textSelection(.enabled)
-                Text("\(coordinator.localIP):\(coordinator.port)")
-                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(MenuPalette.inkSecondary)
-                Text("USB · adb reverse tcp:\(coordinator.port)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MenuPalette.inkMuted)
+                Spacer()
+                Toggle("", isOn: Binding(
+                    get: { coordinator.usbOnly },
+                    set: { coordinator.setUsbOnly($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
             }
         }
     }
@@ -110,6 +131,29 @@ struct MenuBarView: View {
                     value: String(format: "CPU %d%% · %.1f GB · %d%%", Int(t.cpuTotalPct), ramGb, t.batteryPct),
                     emphasize: false
                 )
+            }
+        }
+    }
+
+    private var pairedDevicesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Paired devices")
+                .font(.system(size: 11))
+                .foregroundStyle(MenuPalette.inkMuted)
+            ForEach(coordinator.pairedDevices) { device in
+                HStack {
+                    Text(device.deviceName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Revoke") {
+                        coordinator.revokeDevice(device.deviceId)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MenuPalette.ember)
+                }
             }
         }
     }

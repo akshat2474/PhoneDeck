@@ -71,8 +71,10 @@ public struct ProfilesFile: Codable, Sendable, Equatable {
 public actor ProfileStore {
     public nonisolated let configURL: URL
     private var profiles: [ConfiguredProfile]
+    private var lastLoadedData: Data?
+    private var dirSource: DispatchSourceFileSystemObject?
     private var fileSource: DispatchSourceFileSystemObject?
-    private var fileDescriptor: Int32 = -1
+    private var debounceTask: Task<Void, Never>?
     private var onChangeHandler: (@Sendable () -> Void)?
 
     public init(configURL: URL? = nil, useDefaultsOnly: Bool = false) {
@@ -81,8 +83,10 @@ public actor ProfileStore {
         self.configURL = configURL ?? defaultURL
         if useDefaultsOnly {
             self.profiles = Self.defaultProfiles()
+            self.lastLoadedData = nil
         } else {
             self.profiles = Self.loadOrSeed(at: self.configURL)
+            self.lastLoadedData = try? Data(contentsOf: self.configURL)
         }
     }
 
@@ -120,17 +124,53 @@ public actor ProfileStore {
     public func startWatching(onChange: @escaping @Sendable () -> Void) {
         stopWatching()
         onChangeHandler = onChange
-        let fd = open(configURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        fileDescriptor = fd
+        armDirectoryWatcher()
+        armFileWatcher()
+    }
+
+    public func stopWatching() {
+        debounceTask?.cancel()
+        debounceTask = nil
+        fileSource?.cancel()
+        fileSource = nil
+        dirSource?.cancel()
+        dirSource = nil
+    }
+
+    private func armDirectoryWatcher() {
+        let dirPath = configURL.deletingLastPathComponent().path
+        let dirFd = open(dirPath, O_EVTONLY)
+        guard dirFd >= 0 else { return }
 
         let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete],
+            fileDescriptor: dirFd,
+            eventMask: [.write, .rename, .delete, .extend],
             queue: DispatchQueue.global(qos: .utility)
         )
         source.setEventHandler { [weak self] in
-            Task { await self?.handleFileChanged() }
+            Task { await self?.scheduleReload(rearmFile: true) }
+        }
+        source.setCancelHandler {
+            close(dirFd)
+        }
+        source.resume()
+        dirSource = source
+    }
+
+    private func armFileWatcher() {
+        fileSource?.cancel()
+        fileSource = nil
+
+        let fd = open(configURL.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete, .attrib, .revoke],
+            queue: DispatchQueue.global(qos: .utility)
+        )
+        source.setEventHandler { [weak self] in
+            Task { await self?.scheduleReload(rearmFile: true) }
         }
         source.setCancelHandler {
             close(fd)
@@ -139,13 +179,22 @@ public actor ProfileStore {
         fileSource = source
     }
 
-    public func stopWatching() {
-        fileSource?.cancel()
-        fileSource = nil
-        fileDescriptor = -1
+    private func scheduleReload(rearmFile: Bool) {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            await self?.handleFileChanged(rearmFile: rearmFile)
+        }
     }
 
-    private func handleFileChanged() {
+    private func handleFileChanged(rearmFile: Bool) {
+        if rearmFile {
+            armFileWatcher()
+        }
+        let currentData = try? Data(contentsOf: configURL)
+        guard let currentData, currentData != lastLoadedData else { return }
+        lastLoadedData = currentData
         reload()
         onChangeHandler?()
     }

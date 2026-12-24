@@ -14,6 +14,7 @@ public protocol DeckServerDelegate: AnyObject, Sendable {
     func currentSnapshot() async -> StateSnapshotPayload
     func currentFrontBundleId() async -> String
     func clientListDidChange(_ clients: [ConnectedClientInfo]) async
+    func authStateDidChange() async
 }
 
 private final class ClientSession: @unchecked Sendable {
@@ -22,6 +23,7 @@ private final class ClientSession: @unchecked Sendable {
     let endpointDescription: String
     var authenticated = false
     var wantsScreenStream = false
+    var isSendingVideoFrame = false
     var deviceId = ""
     var deviceName = ""
 
@@ -34,6 +36,7 @@ private final class ClientSession: @unchecked Sendable {
 /// Native Network.framework WebSocket server with Bonjour (_phonedeck._tcp) advertisement.
 public actor WebSocketServer {
     public let port: UInt16
+    public private(set) var usbOnly: Bool
     private let authManager: AuthManager
     private let hardware: HostHardwareInfo
     private let actionExecutor: ActionExecutor
@@ -48,11 +51,13 @@ public actor WebSocketServer {
 
     public init(
         port: UInt16 = 7742,
+        usbOnly: Bool = false,
         authManager: AuthManager,
         hardware: HostHardwareInfo,
         actionExecutor: ActionExecutor
     ) {
         self.port = port
+        self.usbOnly = usbOnly
         self.authManager = authManager
         self.hardware = hardware
         self.actionExecutor = actionExecutor
@@ -63,6 +68,9 @@ public actor WebSocketServer {
     }
 
     public func start() throws {
+        listener?.cancel()
+        listener = nil
+
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
         let params = NWParameters.tcp
@@ -73,8 +81,14 @@ public actor WebSocketServer {
             throw NSError(domain: "PhoneDeck", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid port"])
         }
 
+        if usbOnly {
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwPort)
+        }
+
         let listener = try NWListener(using: params, on: nwPort)
-        listener.service = NWListener.Service(name: hardware.hostName, type: "_phonedeck._tcp")
+        if !usbOnly {
+            listener.service = NWListener.Service(name: hardware.hostName, type: "_phonedeck._tcp")
+        }
 
         listener.newConnectionHandler = { [weak self] connection in
             Task { await self?.acceptConnection(connection) }
@@ -86,6 +100,19 @@ public actor WebSocketServer {
         }
         listener.start(queue: networkQueue)
         self.listener = listener
+    }
+
+    public func setUsbOnly(_ enabled: Bool) async throws {
+        guard usbOnly != enabled else { return }
+        usbOnly = enabled
+        try start()
+    }
+
+    public func disconnectDevice(deviceId: String) async {
+        let matchingIds = sessions.values.filter { $0.deviceId == deviceId }.map(\.id)
+        for sessionId in matchingIds {
+            await removeSession(id: sessionId)
+        }
     }
 
     public func stop() async {
@@ -241,7 +268,7 @@ public actor WebSocketServer {
             return
         }
         switch await authManager.authenticate(env.payload) {
-        case .authorized(let token):
+        case .authorized(let token, let pinRotated):
             session.authenticated = true
             session.deviceId = env.payload.deviceId
             session.deviceName = env.payload.deviceName
@@ -258,6 +285,9 @@ public actor WebSocketServer {
                 send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
             }
             await notifyClientsChanged()
+            if pinRotated {
+                await delegate?.authStateDidChange()
+            }
 
         case .rejected(let reason, let message):
             send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: reason, message: message)), to: session)
@@ -398,10 +428,24 @@ public actor WebSocketServer {
 
     private func broadcastBinaryFrame(_ data: Data) {
         for session in sessions.values where session.authenticated && session.wantsScreenStream {
+            guard !session.isSendingVideoFrame else { continue }
+            session.isSendingVideoFrame = true
+            let sessionId = session.id
             let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
             let context = NWConnection.ContentContext(identifier: "binFrame", metadata: [metadata])
-            session.connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+            session.connection.send(
+                content: data,
+                contentContext: context,
+                isComplete: true,
+                completion: .contentProcessed { [weak self] _ in
+                    Task { await self?.markVideoFrameComplete(for: sessionId) }
+                }
+            )
         }
+    }
+
+    private func markVideoFrameComplete(for sessionId: UUID) {
+        sessions[sessionId]?.isSendingVideoFrame = false
     }
 
     private func send<T: Codable & Sendable>(_ envelope: WireEnvelope<T>, to session: ClientSession) {

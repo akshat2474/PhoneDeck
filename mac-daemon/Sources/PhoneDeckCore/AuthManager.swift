@@ -7,23 +7,50 @@ private struct AuthStoreFile: Codable, Sendable {
     var pairedDevices: [String: String] // deviceId -> deviceName
 }
 
+/// Public summary of a paired device for Menu Bar management & revocation.
+public struct PairedDeviceInfo: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { deviceId }
+    public let deviceId: String
+    public let deviceName: String
+
+    public init(deviceId: String, deviceName: String) {
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+    }
+}
+
 /// Result of authenticating an incoming WebSocket client.
 public enum AuthOutcome: Sendable, Equatable {
-    case authorized(token: String)
+    case authorized(token: String, pinRotated: Bool)
     case rejected(reason: String, message: String)
 }
 
-/// Manages 6-digit pairing PINs and persistent HMAC-SHA256 device tokens.
+/// Manages 6-digit pairing PINs with brute-force lockout, auto-rotation, device revocation,
+/// and persistent HMAC-SHA256 device tokens.
 public actor AuthManager {
+    public static let maxFailedPinAttempts = 5
+    public static let lockoutDurationSeconds: TimeInterval = 60
+
     private let storeURL: URL
+    private let nowProvider: @Sendable () -> Date
+    private let autoRotateOnPair: Bool
     private var secretData: Data
     private var pairedDevices: [String: String]
+    private var failedPinAttempts = 0
+    private var lockedUntil: Date?
     public private(set) var currentPin: String
 
-    public init(configDirectory: URL? = nil, fixedPin: String? = nil) {
+    public init(
+        configDirectory: URL? = nil,
+        fixedPin: String? = nil,
+        autoRotateOnPair: Bool = true,
+        nowProvider: @escaping @Sendable () -> Date = Date.init
+    ) {
         let dir = configDirectory ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/phonedeck", isDirectory: true)
         self.storeURL = dir.appendingPathComponent("auth.json")
+        self.nowProvider = nowProvider
+        self.autoRotateOnPair = fixedPin == nil ? autoRotateOnPair : false
         self.currentPin = fixedPin ?? Self.generatePin()
 
         if let loaded = Self.loadStore(from: storeURL), let data = Data(hexString: loaded.secretHex) {
@@ -42,6 +69,8 @@ public actor AuthManager {
 
     public func rotatePin() -> String {
         currentPin = Self.generatePin()
+        failedPinAttempts = 0
+        lockedUntil = nil
         return currentPin
     }
 
@@ -55,21 +84,64 @@ public actor AuthManager {
             return verifyExistingToken(token, deviceId: deviceId)
         }
 
-        guard let pin = request.pin, pin == currentPin else {
-            return .rejected(reason: "invalid_pin", message: "Incorrect pairing PIN")
-        }
-
-        pairedDevices[deviceId] = request.deviceName
-        persist()
-        return .authorized(token: computeToken(for: deviceId))
+        return verifyPinAndPair(request, deviceId: deviceId)
     }
 
     public func pairedDeviceNames() -> [String] {
         Array(pairedDevices.values).sorted()
     }
 
+    public func pairedDevicesList() -> [PairedDeviceInfo] {
+        pairedDevices
+            .map { PairedDeviceInfo(deviceId: $0.key, deviceName: $0.value) }
+            .sorted { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
+    }
+
+    @discardableResult
+    public func revokeDevice(deviceId: String) -> Bool {
+        guard pairedDevices.removeValue(forKey: deviceId) != nil else { return false }
+        persist()
+        return true
+    }
+
     public func pairingURI(host: String, port: UInt16) -> String {
         "phonedeck://\(host):\(port)?pin=\(currentPin)"
+    }
+
+    private func verifyPinAndPair(_ request: AuthRequestPayload, deviceId: String) -> AuthOutcome {
+        let now = nowProvider()
+        if let until = lockedUntil, now < until {
+            let remaining = max(1, Int(ceil(until.timeIntervalSince(now))))
+            return .rejected(
+                reason: "rate_limited",
+                message: "Too many wrong PIN attempts. Retry in \(remaining)s."
+            )
+        }
+
+        guard let pin = request.pin, constantTimeEquals(pin, currentPin) else {
+            failedPinAttempts += 1
+            if failedPinAttempts >= Self.maxFailedPinAttempts {
+                lockedUntil = now.addingTimeInterval(Self.lockoutDurationSeconds)
+                failedPinAttempts = 0
+                return .rejected(
+                    reason: "rate_limited",
+                    message: "Too many wrong PIN attempts. Locked for \(Int(Self.lockoutDurationSeconds))s."
+                )
+            }
+            return .rejected(reason: "invalid_pin", message: "Incorrect pairing PIN")
+        }
+
+        failedPinAttempts = 0
+        lockedUntil = nil
+        pairedDevices[deviceId] = request.deviceName
+        persist()
+
+        var rotated = false
+        if autoRotateOnPair {
+            currentPin = Self.generatePin()
+            rotated = true
+        }
+        return .authorized(token: computeToken(for: deviceId), pinRotated: rotated)
     }
 
     private func verifyExistingToken(_ token: String, deviceId: String) -> AuthOutcome {
@@ -80,7 +152,7 @@ public actor AuthManager {
         guard constantTimeEquals(token, expected) else {
             return .rejected(reason: "invalid_token", message: "Invalid device token")
         }
-        return .authorized(token: expected)
+        return .authorized(token: expected, pinRotated: false)
     }
 
     private func computeToken(for deviceId: String) -> String {

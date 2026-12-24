@@ -1,9 +1,11 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// Translates normalized phone touch/trackpad/keyboard gestures into native macOS CGEvents.
 public enum RemoteInputInjector {
     private typealias InputHandler = @Sendable (RemoteInputPayload) async -> Bool
+    private static let activeDisplayLock = OSAllocatedUnfairLock<CGDirectDisplayID>(initialState: CGMainDisplayID())
 
     private static let handlers: [String: InputHandler] = [
         "move": { handlePointerMove($0) },
@@ -18,20 +20,37 @@ public enum RemoteInputInjector {
         "key": handleKey
     ]
 
+    public static func setActiveDisplay(_ displayId: CGDirectDisplayID) {
+        activeDisplayLock.withLock { $0 = displayId }
+    }
+
+    public static func activeDisplayId() -> CGDirectDisplayID {
+        activeDisplayLock.withLock { $0 }
+    }
+
     public static func inject(_ payload: RemoteInputPayload) async -> Bool {
         guard PermissionChecker.isAccessibilityTrusted() else { return false }
         guard let handler = handlers[payload.kind] else { return false }
         return await handler(payload)
     }
 
-    public static func displayPoint(xNorm: Double?, yNorm: Double?) -> CGPoint {
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+    public static func displayPoint(
+        xNorm: Double?,
+        yNorm: Double?,
+        bounds: CGRect? = nil
+    ) -> CGPoint {
+        let targetBounds = bounds ?? CGDisplayBounds(activeDisplayId())
         let nx = min(1.0, max(0.0, xNorm ?? 0.5))
         let ny = min(1.0, max(0.0, yNorm ?? 0.5))
         return CGPoint(
-            x: bounds.origin.x + nx * bounds.size.width,
-            y: bounds.origin.y + ny * bounds.size.height
+            x: targetBounds.origin.x + nx * targetBounds.size.width,
+            y: targetBounds.origin.y + ny * targetBounds.size.height
         )
+    }
+
+    /// Splits Unicode text into per-character UTF-16 code-unit arrays so surrogate pairs (emoji, CJK ext) stay intact.
+    public static func utf16Chunks(for text: String) -> [[UniChar]] {
+        text.map { Array($0.utf16) }.filter { !$0.isEmpty }
     }
 
     private static func handlePointerMove(_ p: RemoteInputPayload) -> Bool {
@@ -94,12 +113,15 @@ public enum RemoteInputInjector {
     private static func handleUnicodeText(_ p: RemoteInputPayload) -> Bool {
         guard let text = p.text, !text.isEmpty,
               let source = CGEventSource(stateID: .hidSystemState) else { return false }
-        for scalar in text.utf16 {
-            var codeUnit = scalar
+        for var units in utf16Chunks(for: text) {
             guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { continue }
-            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &codeUnit)
-            up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &codeUnit)
+            let len = units.count
+            units.withUnsafeMutableBufferPointer { buf in
+                guard let base = buf.baseAddress else { return }
+                down.keyboardSetUnicodeString(stringLength: len, unicodeString: base)
+                up.keyboardSetUnicodeString(stringLength: len, unicodeString: base)
+            }
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
         }

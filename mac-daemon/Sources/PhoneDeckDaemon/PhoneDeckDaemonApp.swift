@@ -5,8 +5,9 @@ import SwiftUI
 
 struct CLIOptions {
     var headless = false
+    var usbOnly = false
     var port: UInt16 = 7742
-    var telemetryHz: Double = 5.0
+    var telemetryHz: Double = 4.0
     var fixedPin: String? = nil
 
     static func parse(_ args: [String]) -> CLIOptions {
@@ -16,12 +17,14 @@ struct CLIOptions {
             switch args[index] {
             case "--headless":
                 opts.headless = true
+            case "--usb-only":
+                opts.usbOnly = true
             case "--port" where index + 1 < args.count:
                 index += 1
                 opts.port = UInt16(args[index]) ?? 7742
             case "--hz" where index + 1 < args.count:
                 index += 1
-                opts.telemetryHz = Double(args[index]) ?? 5.0
+                opts.telemetryHz = Double(args[index]) ?? 4.0
             case "--pin" where index + 1 < args.count:
                 index += 1
                 opts.fixedPin = args[index]
@@ -54,12 +57,13 @@ enum PhoneDeckEntry {
         let coordinator = DaemonCoordinator(
             port: options.port,
             telemetryHz: options.telemetryHz,
-            fixedPin: options.fixedPin
+            fixedPin: options.fixedPin,
+            usbOnly: options.usbOnly
         )
         coordinator.start()
         Task {
             try? await Task.sleep(for: .milliseconds(150))
-            print("PHONEDECK_READY port=\(coordinator.port) ip=\(coordinator.localIP) pin=\(coordinator.pin) hz=\(options.telemetryHz)")
+            print("PHONEDECK_READY port=\(coordinator.port) ip=\(coordinator.pairingHost) pin=\(coordinator.pin) hz=\(options.telemetryHz) usbOnly=\(options.usbOnly)")
             fflush(stdout)
         }
         app.run()
@@ -75,7 +79,8 @@ struct PhoneDeckMenuBarApp: App {
         let coord = DaemonCoordinator(
             port: opts.port,
             telemetryHz: opts.telemetryHz,
-            fixedPin: opts.fixedPin
+            fixedPin: opts.fixedPin,
+            usbOnly: opts.usbOnly
         )
         coord.start()
         _coordinator = State(initialValue: coord)

@@ -11,10 +11,12 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var pin: String = "000000"
     public private(set) var localIP: String = "127.0.0.1"
     public private(set) var port: UInt16
+    public private(set) var usbOnly: Bool
     public private(set) var activeAppName: String = "Finder"
     public private(set) var activeBundleId: String = ""
     public private(set) var activeProfileName: String = "Mac Deck"
     public private(set) var connectedClients: [ConnectedClientInfo] = []
+    public private(set) var pairedDevices: [PairedDeviceInfo] = []
     public private(set) var permissions: PermissionStatus = PermissionChecker.currentStatus()
     public private(set) var lastTelemetry: TelemetryPayload?
     public private(set) var serverError: String?
@@ -29,16 +31,18 @@ public final class DaemonCoordinator: DeckServerDelegate {
     private var telemetryTask: Task<Void, Never>?
     private let telemetryHz: Double
     private var macAwake: Bool = true
+    private var menuBarVisible: Bool = false
 
-    public init(port: UInt16 = 7742, telemetryHz: Double = 4.0, fixedPin: String? = nil) {
+    public init(port: UInt16 = 7742, telemetryHz: Double = 4.0, fixedPin: String? = nil, usbOnly: Bool = false) {
         let hw = HostHardwareInfo.current()
         let auth = AuthManager(fixedPin: fixedPin)
         let profiles = ProfileStore()
         let sampler = TelemetrySampler(hardware: hw)
         let executor = ActionExecutor(profileStore: profiles)
-        let ws = WebSocketServer(port: port, authManager: auth, hardware: hw, actionExecutor: executor)
+        let ws = WebSocketServer(port: port, usbOnly: usbOnly, authManager: auth, hardware: hw, actionExecutor: executor)
 
         self.port = port
+        self.usbOnly = usbOnly
         self.telemetryHz = max(1.0, min(20.0, telemetryHz))
         self.hardware = hw
         self.authManager = auth
@@ -52,7 +56,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public func start() {
         Task { [weak self] in
             guard let self else { return }
-            self.pin = await authManager.currentPin
+            await refreshAuthState()
             await server.setDelegate(self)
             do {
                 try await server.start()
@@ -83,6 +87,37 @@ public final class DaemonCoordinator: DeckServerDelegate {
         }
     }
 
+    public func setMenuBarVisible(_ visible: Bool) {
+        menuBarVisible = visible
+        if visible {
+            refreshPermissions()
+            Task {
+                await refreshAuthState()
+                self.lastTelemetry = await self.telemetrySampler.sample()
+            }
+        }
+    }
+
+    public func setUsbOnly(_ enabled: Bool) {
+        Task {
+            do {
+                try await server.setUsbOnly(enabled)
+                self.usbOnly = enabled
+                self.serverError = nil
+            } catch {
+                self.serverError = error.localizedDescription
+            }
+        }
+    }
+
+    public func revokeDevice(_ deviceId: String) {
+        Task {
+            _ = await authManager.revokeDevice(deviceId: deviceId)
+            await server.disconnectDevice(deviceId: deviceId)
+            await refreshAuthState()
+        }
+    }
+
     public func rotatePin() {
         Task {
             self.pin = await authManager.rotatePin()
@@ -107,7 +142,6 @@ public final class DaemonCoordinator: DeckServerDelegate {
     }
 
     public func restartDaemon() {
-        // Exit cleanly; LaunchAgent KeepAlive=true restarts the process immediately with fresh TCC state.
         NSApplication.shared.terminate(nil)
     }
 
@@ -118,8 +152,12 @@ public final class DaemonCoordinator: DeckServerDelegate {
         }
     }
 
+    public var pairingHost: String {
+        usbOnly ? "127.0.0.1" : localIP
+    }
+
     public var pairingURI: String {
-        "phonedeck://\(localIP):\(port)?pin=\(pin)"
+        "phonedeck://\(pairingHost):\(port)?pin=\(pin)"
     }
 
     // MARK: - DeckServerDelegate
@@ -143,9 +181,19 @@ public final class DaemonCoordinator: DeckServerDelegate {
 
     public func clientListDidChange(_ clients: [ConnectedClientInfo]) async {
         self.connectedClients = clients
+        await refreshAuthState()
+    }
+
+    public func authStateDidChange() async {
+        await refreshAuthState()
     }
 
     // MARK: - Private
+
+    private func refreshAuthState() async {
+        self.pin = await authManager.currentPin
+        self.pairedDevices = await authManager.pairedDevicesList()
+    }
 
     private func handleFocusSnapshot(_ snapshot: FocusSnapshot) async {
         activeBundleId = snapshot.bundleId
@@ -164,16 +212,22 @@ public final class DaemonCoordinator: DeckServerDelegate {
 
     private func startTelemetryLoop() {
         telemetryTask?.cancel()
-        let intervalMs = Int((1000.0 / telemetryHz).rounded())
+        let activeIntervalMs = Int((1000.0 / telemetryHz).rounded())
         telemetryTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
+                let clientCount = await self.server.authenticatedClientCount()
+                if clientCount == 0 && !self.menuBarVisible {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    continue
+                }
                 let sample = await self.telemetrySampler.sample()
                 self.lastTelemetry = sample
-                if await self.server.authenticatedClientCount() > 0 {
+                if clientCount > 0 {
                     await self.server.broadcastTelemetry(sample)
                 }
-                try? await Task.sleep(for: .milliseconds(intervalMs))
+                let sleepMs = clientCount > 0 ? activeIntervalMs : 1000
+                try? await Task.sleep(for: .milliseconds(sleepMs))
             }
         }
     }

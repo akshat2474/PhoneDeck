@@ -56,6 +56,35 @@ final class PhoneDeckCoreTests: XCTestCase {
         )
         XCTAssertEqual(ports.payload.ports.count, 2)
         XCTAssertEqual(ports.payload.ports[0].port, 3000)
+
+        let tabs = try decoder.decode(
+            WireEnvelope<BrowserTabsPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("browser_tabs.json"))
+        )
+        XCTAssertEqual(tabs.type, .browserTabs)
+        XCTAssertEqual(tabs.payload.tabs.count, 2)
+
+        let screen = try decoder.decode(
+            WireEnvelope<ScreenStreamStatusPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("screen_stream_status.json"))
+        )
+        XCTAssertEqual(screen.type, .screenStreamStatus)
+        XCTAssertTrue(screen.payload.streaming)
+        XCTAssertEqual(screen.payload.displayCount, 2)
+
+        let remoteInput = try decoder.decode(
+            WireEnvelope<RemoteInputPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("remote_input.json"))
+        )
+        XCTAssertEqual(remoteInput.type, .remoteInput)
+        XCTAssertEqual(remoteInput.payload.kind, "text")
+
+        let apps = try decoder.decode(
+            WireEnvelope<AppListPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("app_list.json"))
+        )
+        XCTAssertEqual(apps.type, .appList)
+        XCTAssertEqual(apps.payload.apps.count, 2)
     }
 
     func testProfileMatchingAllTargetApps() async {
@@ -97,14 +126,14 @@ final class PhoneDeckCoreTests: XCTestCase {
         }
 
         let goodPin = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", pin: "424242"))
-        guard case .authorized(let token) = goodPin else {
+        guard case .authorized(let token, _) = goodPin else {
             XCTFail("Expected authorized token")
             return
         }
         XCTAssertTrue(token.hasPrefix("pd_"))
 
         let tokenReauth = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", token: token))
-        XCTAssertEqual(tokenReauth, .authorized(token: token))
+        XCTAssertEqual(tokenReauth, .authorized(token: token, pinRotated: false))
 
         let badToken = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", token: "pd_wrong"))
         if case .rejected(let reason, _) = badToken {
@@ -112,6 +141,112 @@ final class PhoneDeckCoreTests: XCTestCase {
         } else {
             XCTFail("Expected invalid_token rejection")
         }
+
+        // Revocation invalidates existing token immediately
+        let revoked = await auth.revokeDevice(deviceId: "s25")
+        XCTAssertTrue(revoked)
+        let afterRevoke = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", token: token))
+        if case .rejected(let reason, _) = afterRevoke {
+            XCTAssertEqual(reason, "unknown_device")
+        } else {
+            XCTFail("Expected unknown_device after revocation")
+        }
+    }
+
+    func testAuthManagerPinRateLimitAndAutoRotation() async {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let clock = LockBox(Date(timeIntervalSince1970: 1_700_000_000))
+        let auth = AuthManager(configDirectory: tempDir, fixedPin: nil, autoRotateOnPair: true) {
+            clock.get()
+        }
+        let initialPin = await auth.currentPin
+
+        for attempt in 1..<AuthManager.maxFailedPinAttempts {
+            let res = await auth.authenticate(AuthRequestPayload(deviceId: "attacker", deviceName: "Bad", pin: "999999"))
+            if case .rejected(let reason, _) = res {
+                XCTAssertEqual(reason, "invalid_pin", "Attempt \(attempt)")
+            } else {
+                XCTFail("Expected invalid_pin on attempt \(attempt)")
+            }
+        }
+
+        // 5th failed attempt triggers rate limit lockout
+        let locked = await auth.authenticate(AuthRequestPayload(deviceId: "attacker", deviceName: "Bad", pin: "999999"))
+        if case .rejected(let reason, _) = locked {
+            XCTAssertEqual(reason, "rate_limited")
+        } else {
+            XCTFail("Expected rate_limited on 5th failed attempt")
+        }
+
+        // Even the correct PIN is blocked during lockout
+        let blockedCorrect = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", pin: initialPin))
+        if case .rejected(let reason, _) = blockedCorrect {
+            XCTAssertEqual(reason, "rate_limited")
+        } else {
+            XCTFail("Expected rate_limited during lockout window")
+        }
+
+        // Advance clock past lockout window -> pairing succeeds and rotates PIN
+        clock.set(Date(timeIntervalSince1970: 1_700_000_065))
+        let paired = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", pin: initialPin))
+        guard case .authorized(_, let pinRotated) = paired else {
+            XCTFail("Expected authorized after lockout expired")
+            return
+        }
+        XCTAssertTrue(pinRotated)
+        let newPin = await auth.currentPin
+        XCTAssertEqual(newPin.count, 6)
+    }
+
+    func testProfileStoreHotReloadSurvivesAtomicReplace() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let configURL = tempDir.appendingPathComponent("profiles.json")
+        let store = ProfileStore(configURL: configURL, useDefaultsOnly: false)
+
+        let reloadCount = LockBox(0)
+        await store.startWatching {
+            reloadCount.update { $0 + 1 }
+        }
+        defer { Task { await store.stopWatching() } }
+
+        // Perform two consecutive atomic writes (simulating VS Code / vim save-and-rename)
+        for idx in 1...2 {
+            let customProfile = ConfiguredProfile(
+                id: "global",
+                name: "Custom Deck \(idx)",
+                accentHex: "#FF5A1F",
+                bundleIds: [],
+                columns: 4,
+                actions: []
+            )
+            let data = try JSONEncoder().encode(ProfilesFile(version: 1, profiles: [customProfile]))
+            let tmpURL = tempDir.appendingPathComponent("profiles.tmp.\(idx)")
+            try data.write(to: tmpURL)
+            _ = try FileManager.default.replaceItemAt(configURL, withItemAt: tmpURL)
+            try await Task.sleep(for: .milliseconds(220))
+        }
+
+        let matched = await store.matchProfile(forBundleId: "com.apple.finder")
+        XCTAssertEqual(matched.name, "Custom Deck 2")
+        XCTAssertGreaterThanOrEqual(reloadCount.get(), 2)
+    }
+
+    func testRemoteInputUnicodeChunksAndDisplayBounds() {
+        let chunks = RemoteInputInjector.utf16Chunks(for: "Hi🚀")
+        XCTAssertEqual(chunks.count, 3)
+        XCTAssertEqual(chunks[0].count, 1) // 'H'
+        XCTAssertEqual(chunks[1].count, 1) // 'i'
+        XCTAssertEqual(chunks[2].count, 2) // surrogate pair for 🚀
+
+        let secondaryBounds = CGRect(x: 1920, y: 0, width: 2560, height: 1440)
+        let center = RemoteInputInjector.displayPoint(xNorm: 0.5, yNorm: 0.5, bounds: secondaryBounds)
+        XCTAssertEqual(center.x, 3200, accuracy: 0.01)
+        XCTAssertEqual(center.y, 720, accuracy: 0.01)
     }
 
     func testLiveAppleSiliconTelemetryInvariants() async {
@@ -192,5 +327,32 @@ final class PhoneDeckCoreTests: XCTestCase {
         let apps = AppLauncherBridge.listApps()
         XCTAssertFalse(apps.isEmpty)
         XCTAssertTrue(apps.contains { $0.bundleId == "com.brave.Browser" || $0.bundleId == "com.apple.finder" })
+    }
+}
+
+private final class LockBox<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func get() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Value) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func update(_ transform: (Value) -> Value) {
+        lock.lock()
+        value = transform(value)
+        lock.unlock()
     }
 }

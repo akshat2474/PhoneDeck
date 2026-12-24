@@ -82,7 +82,7 @@ public actor ScreenStreamer {
     private var stream: SCStream?
     private var outputRelay: StreamOutputRelay?
     private let captureQueue = DispatchQueue(label: "com.phonedeck.screen.capture", qos: .userInteractive)
-    private var activeDimensions: (width: Int, height: Int, fps: Int) = (0, 0, 0)
+    private var activeState: (width: Int, height: Int, fps: Int, displayIndex: Int, displayCount: Int) = (0, 0, 0, 0, 0)
 
     public init() {}
 
@@ -94,9 +94,15 @@ public actor ScreenStreamer {
 
         do {
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let display = shareable.displays.first else {
+            let displays = shareable.displays
+            guard !displays.isEmpty else {
                 return ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0, error: "No Mac display found")
             }
+
+            let requestedIdx = config.displayIndex ?? 0
+            let safeIdx = max(0, min(displays.count - 1, requestedIdx))
+            let display = displays[safeIdx]
+            RemoteInputInjector.setActiveDisplay(display.displayID)
 
             let targetWidth = max(640, min(1920, config.maxWidth))
             let aspect = Double(display.height) / Double(max(1, display.width))
@@ -119,14 +125,17 @@ public actor ScreenStreamer {
 
             self.stream = scStream
             self.outputRelay = relay
-            self.activeDimensions = (targetWidth, targetHeight, targetFps)
+            self.activeState = (targetWidth, targetHeight, targetFps, safeIdx, displays.count)
             return ScreenStreamStatusPayload(
                 streaming: true,
                 width: targetWidth,
                 height: targetHeight,
-                fps: targetFps
+                fps: targetFps,
+                displayIndex: safeIdx,
+                displayCount: displays.count
             )
         } catch {
+            RemoteInputInjector.setActiveDisplay(CGMainDisplayID())
             CGRequestScreenCaptureAccess()
             return ScreenStreamStatusPayload(
                 streaming: false,
@@ -144,15 +153,18 @@ public actor ScreenStreamer {
         }
         stream = nil
         outputRelay = nil
-        activeDimensions = (0, 0, 0)
+        activeState = (0, 0, 0, 0, 0)
+        RemoteInputInjector.setActiveDisplay(CGMainDisplayID())
     }
 
     public func status() -> ScreenStreamStatusPayload {
         ScreenStreamStatusPayload(
             streaming: stream != nil,
-            width: activeDimensions.width,
-            height: activeDimensions.height,
-            fps: activeDimensions.fps
+            width: activeState.width,
+            height: activeState.height,
+            fps: activeState.fps,
+            displayIndex: stream != nil ? activeState.displayIndex : nil,
+            displayCount: stream != nil ? activeState.displayCount : nil
         )
     }
 }

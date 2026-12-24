@@ -438,11 +438,13 @@ public struct ScreenStreamStartPayload: Codable, Sendable, Equatable {
     public let maxWidth: Int
     public let fps: Int
     public let quality: Double
+    public let displayIndex: Int?
 
-    public init(maxWidth: Int = 1280, fps: Int = 18, quality: Double = 0.62) {
+    public init(maxWidth: Int = 1280, fps: Int = 18, quality: Double = 0.62, displayIndex: Int? = nil) {
         self.maxWidth = maxWidth
         self.fps = fps
         self.quality = quality
+        self.displayIndex = displayIndex
     }
 }
 
@@ -455,13 +457,25 @@ public struct ScreenStreamStatusPayload: Codable, Sendable, Equatable {
     public let width: Int
     public let height: Int
     public let fps: Int
+    public let displayIndex: Int?
+    public let displayCount: Int?
     public let error: String?
 
-    public init(streaming: Bool, width: Int, height: Int, fps: Int, error: String? = nil) {
+    public init(
+        streaming: Bool,
+        width: Int,
+        height: Int,
+        fps: Int,
+        displayIndex: Int? = nil,
+        displayCount: Int? = nil,
+        error: String? = nil
+    ) {
         self.streaming = streaming
         self.width = width
         self.height = height
         self.fps = fps
+        self.displayIndex = displayIndex
+        self.displayCount = displayCount
         self.error = error
     }
 }
