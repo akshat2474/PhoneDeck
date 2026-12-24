@@ -21,6 +21,8 @@ rm -rf "$STAGE_BUNDLE"
 mkdir -p "$STAGE_BUNDLE/Contents/MacOS" "$STAGE_BUNDLE/Contents/Resources"
 cp "$BIN_PATH" "$STAGE_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
 
+cp "$ROOT_DIR/assets/icon/AppIcon.icns" "$STAGE_BUNDLE/Contents/Resources/AppIcon.icns"
+
 cat > "$STAGE_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -30,6 +32,8 @@ cat > "$STAGE_BUNDLE/Contents/Info.plist" <<'PLIST'
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>PhoneDeckDaemon</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.phonedeck.daemon</string>
     <key>CFBundleInfoDictionaryVersion</key>
