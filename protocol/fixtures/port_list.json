@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "port_list",
+  "payload": {
+    "requestId": "ports-001",
+    "ports": [
+      {
+        "pid": 48210,
+        "process": "node",
+        "port": 3000,
+        "address": "127.0.0.1"
+      },
+      {
+        "pid": 49102,
+        "process": "vite",
+        "port": 5173,
+        "address": "::1"
+      }
+    ]
+  }
+}

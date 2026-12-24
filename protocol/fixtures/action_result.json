@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "action_result",
+  "payload": {
+    "requestId": "req-001",
+    "actionId": "ide.run",
+    "ok": true,
+    "message": "Triggered Run",
+    "durationMs": 4,
+    "toggleState": null
+  }
+}

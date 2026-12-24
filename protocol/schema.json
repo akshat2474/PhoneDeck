@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://phonedeck.local/protocol/v1/schema.json",
+  "title": "PhoneDeck Wire Protocol v1",
+  "description": "Bidirectional JSON-over-WebSocket envelope exchanged between PhoneDeck macOS daemon and Android client.",
+  "type": "object",
+  "required": ["v", "type", "payload"],
+  "properties": {
+    "v": { "type": "integer", "const": 1 },
+    "type": {
+      "type": "string",
+      "enum": [
+        "auth_request",
+        "auth_ok",
+        "auth_error",
+        "state_snapshot",
+        "focus_changed",
+        "telemetry",
+        "action_invoke",
+        "action_result",
+        "query_ports",
+        "port_list",
+        "kill_port",
+        "ping",
+        "pong"
+      ]
+    },
+    "payload": { "type": "object" }
+  },
+  "$defs": {
+    "DeckAction": {
+      "type": "object",
+      "required": ["id", "label", "icon", "kind"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subtitle": { "type": ["string", "null"] },
+        "icon": { "type": "string" },
+        "accentHex": { "type": ["string", "null"] },
+        "kind": {
+          "type": "string",
+          "enum": ["keystroke", "applescript", "shell", "kill_port_picker", "toggle_simulator", "screenshot", "browser_mute_tab", "browser_copy_url"]
+        },
+        "isToggle": { "type": "boolean", "default": false }
+      }
+    },
+    "DeckProfile": {
+      "type": "object",
+      "required": ["id", "name", "accentHex", "bundleIds", "columns", "actions"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "bundleIds": { "type": "array", "items": { "type": "string" } },
+        "columns": { "type": "integer", "minimum": 2, "maximum": 5 },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/DeckAction" } }
+      }
+    },
+    "PermissionStatus": {
+      "type": "object",
+      "required": ["accessibility", "automation", "screenRecording"],
+      "properties": {
+        "accessibility": { "type": "boolean" },
+        "automation": { "type": "boolean" },
+        "screenRecording": { "type": "boolean" }
+      }
+    },
+    "TelemetryPayload": {
+      "type": "object",
+      "required": [
+        "cpuTotalPct",
+        "pCoreLoads",
+        "eCoreLoads",
+        "ramUsedBytes",
+        "ramTotalBytes",
+        "ramPressure",
+        "gpuUtilPct",
+        "batteryPct",
+        "batteryCharging",
+        "batteryWatts",
+        "batteryMinutesLeft",
+        "thermalState",
+        "tsMs"
+      ],
+      "properties": {
+        "cpuTotalPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "pCoreLoads": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 100 } },
+        "eCoreLoads": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 100 } },
+        "ramUsedBytes": { "type": "integer", "minimum": 0 },
+        "ramTotalBytes": { "type": "integer", "minimum": 1 },
+        "ramPressure": { "type": "string", "enum": ["normal", "warn", "critical"] },
+        "gpuUtilPct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "batteryPct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "batteryCharging": { "type": "boolean" },
+        "batteryWatts": { "type": "number" },
+        "batteryMinutesLeft": { "type": "integer" },
+        "thermalState": { "type": "string", "enum": ["nominal", "fair", "serious", "critical"] },
+        "tsMs": { "type": "integer" }
+      }
+    }
+  }
+}

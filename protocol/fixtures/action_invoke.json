@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "action_invoke",
+  "payload": {
+    "requestId": "req-001",
+    "actionId": "ide.run",
+    "profileId": "ide_code",
+    "args": {}
+  }
+}

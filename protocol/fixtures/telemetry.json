@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "telemetry",
+  "payload": {
+    "cpuTotalPct": 28.4,
+    "pCoreLoads": [42.0, 38.5, 22.0, 15.0, 12.0],
+    "eCoreLoads": [36.0, 31.0, 29.0, 24.0, 18.0, 14.0],
+    "ramUsedBytes": 12455405158,
+    "ramTotalBytes": 19327352832,
+    "ramPressure": "normal",
+    "gpuUtilPct": 19.5,
+    "batteryPct": 86,
+    "batteryCharging": false,
+    "batteryWatts": 11.8,
+    "batteryMinutesLeft": 158,
+    "thermalState": "nominal",
+    "tsMs": 1734770000000
+  }
+}

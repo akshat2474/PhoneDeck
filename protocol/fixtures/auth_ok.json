@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "auth_ok",
+  "payload": {
+    "token": "pd_hmac_sample_token_0123456789abcdef",
+    "hostName": "MacBook Pro",
+    "chipName": "Apple M3 Pro",
+    "pCoreCount": 5,
+    "eCoreCount": 6,
+    "totalRamBytes": 19327352832
+  }
+}

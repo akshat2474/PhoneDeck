@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "type": "focus_changed",
+  "payload": {
+    "bundleId": "com.google.antigravity",
+    "appName": "Antigravity",
+    "macAwake": true,
+    "profile": {
+      "id": "ide_code",
+      "name": "Antigravity / VS Code",
+      "accentHex": "#38BDF8",
+      "bundleIds": [
+        "com.google.antigravity",
+        "com.google.antigravity-ide",
+        "com.microsoft.VSCode"
+      ],
+      "columns": 4,
+      "actions": [
+        {
+          "id": "ide.run",
+          "label": "Run",
+          "subtitle": "F5",
+          "icon": "play",
+          "accentHex": "#22C55E",
+          "kind": "keystroke",
+          "isToggle": false
+        },
+        {
+          "id": "ide.test",
+          "label": "Test",
+          "subtitle": "⌘; A",
+          "icon": "flask",
+          "accentHex": "#A855F7",
+          "kind": "keystroke",
+          "isToggle": false
+        },
+        {
+          "id": "ide.git_diff",
+          "label": "Git Diff",
+          "subtitle": "⌃⇧G",
+          "icon": "git_diff",
+          "accentHex": "#F59E0B",
+          "kind": "keystroke",
+          "isToggle": false
+        },
+        {
+          "id": "dev.kill_port",
+          "label": "Kill Port",
+          "subtitle": "lsof",
+          "icon": "skull",
+          "accentHex": "#EF4444",
+          "kind": "kill_port_picker",
+          "isToggle": false
+        },
+        {
+          "id": "dev.toggle_sim",
+          "label": "Simulator",
+          "subtitle": "iOS",
+          "icon": "smartphone",
+          "accentHex": "#06B6D4",
+          "kind": "toggle_simulator",
+          "isToggle": true
+        }
+      ]
+    }
+  }
+}
