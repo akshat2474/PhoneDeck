@@ -228,6 +228,13 @@ data class RemoteInputPayload(
 )
 
 @Serializable
+data class TextInputFocusPayload(
+    val isTextInput: Boolean,
+    val role: String? = null,
+    val hint: String? = null
+)
+
+@Serializable
 data class QueryAppsPayload(
     val requestId: String
 )
@@ -264,6 +271,7 @@ sealed interface IncomingMessage {
     data class PortList(val payload: PortListPayload) : IncomingMessage
     data class BrowserTabs(val payload: BrowserTabsPayload) : IncomingMessage
     data class ScreenStreamStatus(val payload: ScreenStreamStatusPayload) : IncomingMessage
+    data class TextInputFocus(val payload: TextInputFocusPayload) : IncomingMessage
     data class AppList(val payload: AppListPayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
@@ -295,6 +303,7 @@ object ProtocolCodec {
         "port_list" -> IncomingMessage.PortList(json.decodeFromJsonElement(payload))
         "browser_tabs" -> IncomingMessage.BrowserTabs(json.decodeFromJsonElement(payload))
         "screen_stream_status" -> IncomingMessage.ScreenStreamStatus(json.decodeFromJsonElement(payload))
+        "text_input_focus" -> IncomingMessage.TextInputFocus(json.decodeFromJsonElement(payload))
         "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)

@@ -7,17 +7,18 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/PhoneDeck.app"
 
 SCRATCH_DIR="/tmp/phonedeck-swift-build"
+STAGE_BUNDLE="$SCRATCH_DIR/PhoneDeck.app"
 echo "Building PhoneDeckDaemon (release)..."
 cd "$DAEMON_DIR"
 swift build --scratch-path "$SCRATCH_DIR" -c release
 
 BIN_PATH="$(swift build --scratch-path "$SCRATCH_DIR" -c release --show-bin-path)/PhoneDeckDaemon"
 
-rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
+rm -rf "$STAGE_BUNDLE"
+mkdir -p "$STAGE_BUNDLE/Contents/MacOS" "$STAGE_BUNDLE/Contents/Resources"
+cp "$BIN_PATH" "$STAGE_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
 
-cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
+cat > "$STAGE_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -54,7 +55,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-xattr -cr "$APP_BUNDLE"
+xattr -cr "$STAGE_BUNDLE"
 
 SIGN_IDENTITY="${PHONEDECK_CODESIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
@@ -67,9 +68,14 @@ if [ -z "$SIGN_IDENTITY" ]; then
 fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
-  codesign --force --deep --sign - --identifier com.phonedeck.daemon "$APP_BUNDLE"
-  echo "Built and ad-hoc signed: $APP_BUNDLE"
+  codesign --force --deep --sign - --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
+  SIGN_NOTE="ad-hoc signed"
 else
-  codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$APP_BUNDLE"
-  echo "Built and signed with '$SIGN_IDENTITY': $APP_BUNDLE"
+  codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
+  SIGN_NOTE="signed with '$SIGN_IDENTITY'"
 fi
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$DIST_DIR"
+ditto "$STAGE_BUNDLE" "$APP_BUNDLE"
+echo "Built and $SIGN_NOTE: $APP_BUNDLE"

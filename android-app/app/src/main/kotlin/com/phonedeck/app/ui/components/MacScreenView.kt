@@ -36,14 +36,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -51,6 +55,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -64,11 +69,13 @@ import com.phonedeck.app.data.protocol.RemoteInputPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
 import com.phonedeck.app.data.transport.ScreenStreamStats
 import com.phonedeck.app.data.transport.ScreenVideoFrame
+import com.phonedeck.app.data.transport.TextInputFocusEvent
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -81,6 +88,7 @@ fun MacScreenView(
     statsFlow: StateFlow<ScreenStreamStats>,
     streamStatus: ScreenStreamStatusPayload,
     preferredFps: Int,
+    textInputFocus: TextInputFocusEvent,
     isFullScreenLandscape: Boolean,
     onRetryStream: () -> Unit,
     onToggleFps: () -> Unit,
@@ -94,11 +102,33 @@ fun MacScreenView(
 ) {
     val frameState = frameFlow.collectAsStateWithLifecycle()
     val statsState = statsFlow.collectAsStateWithLifecycle()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val inputFocusRequester = remember { FocusRequester() }
     var dragMode by remember { mutableStateOf(false) }
     var showKeyboardBar by remember { mutableStateOf(false) }
+    var focusTriggerCount by remember { mutableIntStateOf(0) }
     var textDraft by remember { mutableStateOf("") }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var lastPointerNorm by remember { mutableStateOf(0.5 to 0.5) }
+
+    LaunchedEffect(textInputFocus.seq) {
+        if (textInputFocus.seq == 0L) return@LaunchedEffect
+        if (textInputFocus.isTextInput) {
+            showKeyboardBar = true
+            focusTriggerCount++
+        } else if (textDraft.isEmpty()) {
+            keyboardController?.hide()
+            showKeyboardBar = false
+        }
+    }
+
+    LaunchedEffect(showKeyboardBar, focusTriggerCount) {
+        if (showKeyboardBar) {
+            delay(40)
+            runCatching { inputFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     val stats = statsState.value
     val jpegFrame = frameState.value
@@ -221,7 +251,15 @@ fun MacScreenView(
                     val (nx, ny) = lastPointerNorm
                     onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = nx, yNorm = ny))
                 },
-                onToggleKeyboard = { showKeyboardBar = !showKeyboardBar },
+                onToggleKeyboard = {
+                    val next = !showKeyboardBar
+                    showKeyboardBar = next
+                    if (next) {
+                        focusTriggerCount++
+                    } else {
+                        keyboardController?.hide()
+                    }
+                },
                 onToggleOrientation = onToggleOrientation,
                 onExitFullScreen = onExitFullScreen,
                 modifier = Modifier
@@ -233,12 +271,21 @@ fun MacScreenView(
         if (showKeyboardBar) {
             RemoteKeyboardBar(
                 textDraft = textDraft,
+                placeholder = textInputFocus.hint?.takeIf { it.isNotBlank() } ?: "Type to Mac",
+                focusRequester = inputFocusRequester,
                 onTextChange = { textDraft = it },
-                onSendText = {
+                onSendTextOnly = {
                     if (textDraft.isNotEmpty()) {
                         onRemoteInput(RemoteInputPayload(kind = "text", text = textDraft))
                         textDraft = ""
                     }
+                },
+                onSendAndEnter = {
+                    if (textDraft.isNotEmpty()) {
+                        onRemoteInput(RemoteInputPayload(kind = "text", text = textDraft))
+                        textDraft = ""
+                    }
+                    onRemoteInput(RemoteInputPayload(kind = "key", key = "return", modifiers = emptyList()))
                 },
                 onSendKey = { key, mods ->
                     onRemoteInput(RemoteInputPayload(kind = "key", key = key, modifiers = mods))
@@ -530,8 +577,11 @@ private fun HudControl(label: String, active: Boolean, onClick: () -> Unit) {
 @Composable
 private fun RemoteKeyboardBar(
     textDraft: String,
+    placeholder: String,
+    focusRequester: FocusRequester,
     onTextChange: (String) -> Unit,
-    onSendText: () -> Unit,
+    onSendTextOnly: () -> Unit,
+    onSendAndEnter: () -> Unit,
     onSendKey: (String, List<String>) -> Unit
 ) {
     Column(
@@ -549,21 +599,23 @@ private fun RemoteKeyboardBar(
             OutlinedTextField(
                 value = textDraft,
                 onValueChange = onTextChange,
-                placeholder = { Text("Type to Mac", color = DeckColors.InkMuted, fontSize = 13.sp) },
+                placeholder = { Text(placeholder, color = DeckColors.InkMuted, fontSize = 13.sp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSendText() }),
-                modifier = Modifier.weight(1f)
+                keyboardActions = KeyboardActions(onSend = { onSendAndEnter() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
             )
             Button(
-                onClick = onSendText,
+                onClick = onSendTextOnly,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DeckColors.InkPrimary,
                     contentColor = DeckColors.Canvas
                 ),
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text("Send", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                Text("Type", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium, fontSize = 13.sp)
             }
         }
         Row(

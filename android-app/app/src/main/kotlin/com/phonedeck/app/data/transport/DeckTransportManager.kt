@@ -84,6 +84,12 @@ data class ScreenVideoFrame(
     val seq: Long
 )
 
+data class TextInputFocusEvent(
+    val isTextInput: Boolean = false,
+    val hint: String? = null,
+    val seq: Long = 0L
+)
+
 /**
  * High-level deck UI state (changes only on focus switch, action ACK, tab/app refresh, or connection events).
  */
@@ -110,6 +116,7 @@ data class DeckSessionState(
     val macApps: List<MacAppItem> = emptyList(),
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
     val preferredStreamFps: Int = 60,
+    val textInputFocus: TextInputFocusEvent = TextInputFocusEvent(),
     val toastMessage: String? = null,
     val authError: String? = null,
     val discoveredMacs: List<DiscoveredMac> = emptyList(),
@@ -589,6 +596,15 @@ class DeckTransportManager(context: Context) {
                     h264Decoder.reset()
                 }
                 _deckState.update { it.copy(screenStatus = msg.payload) }
+            }
+            is IncomingMessage.TextInputFocus -> _deckState.update {
+                it.copy(
+                    textInputFocus = TextInputFocusEvent(
+                        isTextInput = msg.payload.isTextInput,
+                        hint = msg.payload.hint,
+                        seq = it.textInputFocus.seq + 1
+                    )
+                )
             }
             is IncomingMessage.AppList -> _deckState.update { it.copy(macApps = msg.payload.apps) }
             else -> Unit

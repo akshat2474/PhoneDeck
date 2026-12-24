@@ -68,6 +68,12 @@ class DeckProtocolTest {
         assertNotNull(appList)
         assertEquals(2, appList!!.payload.apps.size)
         assertEquals("com.brave.Browser", appList.payload.apps[0].bundleId)
+
+        val textFocus = ProtocolCodec.decode(readFixture("text_input_focus.json")) as? IncomingMessage.TextInputFocus
+        assertNotNull(textFocus)
+        assertTrue(textFocus!!.payload.isTextInput)
+        assertEquals("AXTextField", textFocus.payload.role)
+        assertEquals("Search or type URL", textFocus.payload.hint)
     }
 
     @Test

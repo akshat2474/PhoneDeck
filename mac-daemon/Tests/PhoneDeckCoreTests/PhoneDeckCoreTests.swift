@@ -85,6 +85,14 @@ final class PhoneDeckCoreTests: XCTestCase {
         )
         XCTAssertEqual(apps.type, .appList)
         XCTAssertEqual(apps.payload.apps.count, 2)
+
+        let textFocus = try decoder.decode(
+            WireEnvelope<TextInputFocusPayload>.self,
+            from: Data(contentsOf: fixturesDir.appendingPathComponent("text_input_focus.json"))
+        )
+        XCTAssertEqual(textFocus.type, .textInputFocus)
+        XCTAssertTrue(textFocus.payload.isTextInput)
+        XCTAssertEqual(textFocus.payload.role, "AXTextField")
     }
 
     func testProfileMatchingAllTargetApps() async {
@@ -255,6 +263,15 @@ final class PhoneDeckCoreTests: XCTestCase {
         let center = RemoteInputInjector.displayPoint(xNorm: 0.5, yNorm: 0.5, bounds: secondaryBounds)
         XCTAssertEqual(center.x, 3200, accuracy: 0.01)
         XCTAssertEqual(center.y, 720, accuracy: 0.01)
+
+        // Editable vs non-editable Accessibility role classification
+        XCTAssertTrue(RemoteInputInjector.isEditableElement(role: "AXTextField", subrole: nil, editableAttr: nil, valueSettable: true, selectedTextSettable: true))
+        XCTAssertTrue(RemoteInputInjector.isEditableElement(role: "AXTextArea", subrole: nil, editableAttr: nil, valueSettable: true, selectedTextSettable: true))
+        XCTAssertTrue(RemoteInputInjector.isEditableElement(role: "AXGroup", subrole: nil, editableAttr: true, valueSettable: false, selectedTextSettable: false))
+        XCTAssertTrue(RemoteInputInjector.isEditableElement(role: "AXGroup", subrole: "AXSearchField", editableAttr: nil, valueSettable: false, selectedTextSettable: false))
+        XCTAssertFalse(RemoteInputInjector.isEditableElement(role: "AXButton", subrole: nil, editableAttr: false, valueSettable: false, selectedTextSettable: false))
+        XCTAssertFalse(RemoteInputInjector.isEditableElement(role: "AXLink", subrole: nil, editableAttr: nil, valueSettable: false, selectedTextSettable: false))
+        XCTAssertFalse(RemoteInputInjector.isEditableElement(role: "AXStaticText", subrole: nil, editableAttr: false, valueSettable: false, selectedTextSettable: false))
     }
 
     func testLiveAppleSiliconTelemetryInvariants() async {

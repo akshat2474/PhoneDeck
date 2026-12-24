@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "text_input_focus",
+  "payload": {
+    "isTextInput": true,
+    "role": "AXTextField",
+    "hint": "Search or type URL"
+  }
+}

@@ -28,6 +28,7 @@
         "screen_stream_stop",
         "screen_stream_status",
         "remote_input",
+        "text_input_focus",
         "query_apps",
         "app_list",
         "launch_app",
@@ -180,6 +181,15 @@
         "text": { "type": ["string", "null"] },
         "key": { "type": ["string", "null"] },
         "modifiers": { "type": ["array", "null"], "items": { "type": "string" } }
+      }
+    },
+    "TextInputFocusPayload": {
+      "type": "object",
+      "required": ["isTextInput"],
+      "properties": {
+        "isTextInput": { "type": "boolean" },
+        "role": { "type": ["string", "null"] },
+        "hint": { "type": ["string", "null"] }
       }
     },
     "MacAppItem": {

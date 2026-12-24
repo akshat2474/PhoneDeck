@@ -252,7 +252,7 @@ public actor WebSocketServer {
         case .screenStreamStop:
             await handleScreenStreamStop(from: session)
         case .remoteInput:
-            await handleRemoteInput(data)
+            await handleRemoteInput(data, from: session)
         default:
             break
         }
@@ -367,9 +367,21 @@ public actor WebSocketServer {
         send(WireEnvelope(type: .screenStreamStatus, payload: ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0)), to: session)
     }
 
-    private func handleRemoteInput(_ data: Data) async {
+    private func handleRemoteInput(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<RemoteInputPayload>.self, from: data) else { return }
-        _ = await RemoteInputInjector.inject(env.payload)
+        let ok = await RemoteInputInjector.inject(env.payload)
+        guard ok, env.payload.kind == "click" || env.payload.kind == "double_click" else { return }
+        let sessionId = session.id
+        let payload = env.payload
+        Task { [weak self] in
+            guard let focus = await RemoteInputInjector.inspectTextInputAfterClick(payload) else { return }
+            await self?.sendTextInputFocus(focus, toSessionId: sessionId)
+        }
+    }
+
+    private func sendTextInputFocus(_ payload: TextInputFocusPayload, toSessionId sessionId: UUID) {
+        guard let session = sessions[sessionId], session.authenticated else { return }
+        send(WireEnvelope(type: .textInputFocus, payload: payload), to: session)
     }
 
     private func handleQueryApps(_ data: Data, from session: ClientSession) async {

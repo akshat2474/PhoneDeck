@@ -23,6 +23,7 @@ public enum MessageType: String, Codable, Sendable {
     case screenStreamStop = "screen_stream_stop"
     case screenStreamStatus = "screen_stream_status"
     case remoteInput = "remote_input"
+    case textInputFocus = "text_input_focus"
     case queryApps = "query_apps"
     case appList = "app_list"
     case launchApp = "launch_app"
@@ -519,6 +520,18 @@ public struct RemoteInputPayload: Codable, Sendable, Equatable {
         self.text = text
         self.key = key
         self.modifiers = modifiers
+    }
+}
+
+public struct TextInputFocusPayload: Codable, Sendable, Equatable {
+    public let isTextInput: Bool
+    public let role: String?
+    public let hint: String?
+
+    public init(isTextInput: Bool, role: String? = nil, hint: String? = nil) {
+        self.isTextInput = isTextInput
+        self.role = role
+        self.hint = hint
     }
 }
 
