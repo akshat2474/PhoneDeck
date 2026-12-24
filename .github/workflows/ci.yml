@@ -9,15 +9,16 @@ on:
 jobs:
   mac-daemon-tests:
     name: macOS Daemon (Swift 6)
-    runs-on: macos-15
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Run Swift unit tests
         working-directory: mac-daemon
-        run: swift test
+        run: swift test --scratch-path /tmp/phonedeck-swift-build
       - name: Build release binary
         working-directory: mac-daemon
-        run: swift build -c release
+        run: swift build --scratch-path /tmp/phonedeck-swift-build -c release
 
   android-unit-tests:
     name: Android App Unit Tests
