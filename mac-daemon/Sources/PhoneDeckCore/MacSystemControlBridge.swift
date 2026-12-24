@@ -12,29 +12,29 @@ import Foundation
 /// - Native Accessibility (AXUIElement) window snapping (Left/Right/Center/Max) & Spaces
 /// - 2-way NSPasteboard Mac <-> Phone clipboard sync
 public enum MacSystemControlBridge {
-    private typealias GetBrightnessFn = @convention(c) (UInt32) -> Double
-    private typealias SetBrightnessFn = @convention(c) (UInt32, Double) -> Void
+    private typealias DSGetBrightnessFn = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
+    private typealias DSSetBrightnessFn = @convention(c) (UInt32, Float) -> Int32
+    private typealias CDGetBrightnessFn = @convention(c) (UInt32) -> Double
+    private typealias CDSetBrightnessFn = @convention(c) (UInt32, Double) -> Void
 
-    private struct CoreDisplayAPI: @unchecked Sendable {
-        let getBrightness: GetBrightnessFn?
-        let setBrightness: SetBrightnessFn?
+    private struct DisplayBrightnessAPI: @unchecked Sendable {
+        let dsGet: DSGetBrightnessFn?
+        let dsSet: DSSetBrightnessFn?
+        let cdGet: CDGetBrightnessFn?
+        let cdSet: CDSetBrightnessFn?
 
         init() {
-            let handle = dlopen("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay", RTLD_LAZY)
-            if let handle, let getSym = dlsym(handle, "CoreDisplay_Display_GetUserBrightness") {
-                self.getBrightness = unsafeBitCast(getSym, to: GetBrightnessFn.self)
-            } else {
-                self.getBrightness = nil
-            }
-            if let handle, let setSym = dlsym(handle, "CoreDisplay_Display_SetUserBrightness") {
-                self.setBrightness = unsafeBitCast(setSym, to: SetBrightnessFn.self)
-            } else {
-                self.setBrightness = nil
-            }
+            let ds = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
+            dsGet = ds.flatMap { dlsym($0, "DisplayServicesGetBrightness") }.map { unsafeBitCast($0, to: DSGetBrightnessFn.self) }
+            dsSet = ds.flatMap { dlsym($0, "DisplayServicesSetBrightness") }.map { unsafeBitCast($0, to: DSSetBrightnessFn.self) }
+
+            let cd = dlopen("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay", RTLD_LAZY)
+            cdGet = cd.flatMap { dlsym($0, "CoreDisplay_Display_GetUserBrightness") }.map { unsafeBitCast($0, to: CDGetBrightnessFn.self) }
+            cdSet = cd.flatMap { dlsym($0, "CoreDisplay_Display_SetUserBrightness") }.map { unsafeBitCast($0, to: CDSetBrightnessFn.self) }
         }
     }
 
-    private static let coreDisplay = CoreDisplayAPI()
+    private static let brightnessAPI = DisplayBrightnessAPI()
 
     @MainActor
     public static func currentState() -> SystemControlStatePayload {
@@ -227,18 +227,34 @@ public enum MacSystemControlBridge {
         return AudioObjectSetPropertyData(dev, &addr, 0, nil, size, &val) == noErr
     }
 
-    // MARK: - CoreDisplay Brightness
+    // MARK: - DisplayServices / CoreDisplay Brightness
 
     private static func readBrightness() -> Double {
-        guard let fn = coreDisplay.getBrightness else { return 0.7 }
-        let val = fn(CGMainDisplayID())
-        return val.isFinite ? max(0.0, min(1.0, val)) : 0.7
+        let displayId = CGMainDisplayID()
+        if let dsGet = brightnessAPI.dsGet {
+            var val: Float = 0
+            if dsGet(displayId, &val) == 0, val.isFinite {
+                return Double(max(0.0, min(1.0, val)))
+            }
+        }
+        if let cdGet = brightnessAPI.cdGet {
+            let val = cdGet(displayId)
+            if val.isFinite { return max(0.0, min(1.0, val)) }
+        }
+        return 0.7
     }
 
     private static func setBrightness(_ value: Double) -> Bool {
-        guard let fn = coreDisplay.setBrightness else { return false }
-        fn(CGMainDisplayID(), max(0.05, min(1.0, value)))
-        return true
+        let displayId = CGMainDisplayID()
+        let clamped = max(0.05, min(1.0, value))
+        if let dsSet = brightnessAPI.dsSet, dsSet(displayId, Float(clamped)) == 0 {
+            return true
+        }
+        if let cdSet = brightnessAPI.cdSet {
+            cdSet(displayId, clamped)
+            return true
+        }
+        return false
     }
 
     // MARK: - Universal HID Media Keys
@@ -275,12 +291,24 @@ public enum MacSystemControlBridge {
             return (false, "No focused Mac window")
         }
         let appElement = AXUIElementCreateApplication(frontApp.processIdentifier)
-        var winRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
-              let windowElement = winRef else {
+        guard let axWin = resolveTargetWindow(for: appElement) else {
             return (false, "No resizable window")
         }
-        let axWin = windowElement as! AXUIElement
+
+        // Electron/Chromium apps (Brave, Antigravity, VS Code) can resist AX resize when
+        // AXEnhancedUserInterface is enabled; temporarily disable during snap and restore.
+        let enhAttr = "AXEnhancedUserInterface" as CFString
+        var enhRef: CFTypeRef?
+        let wasEnhanced = AXUIElementCopyAttributeValue(appElement, enhAttr, &enhRef) == .success
+            && (enhRef as? Bool) == true
+        if wasEnhanced {
+            AXUIElementSetAttributeValue(appElement, enhAttr, kCFBooleanFalse)
+        }
+        defer {
+            if wasEnhanced {
+                AXUIElementSetAttributeValue(appElement, enhAttr, kCFBooleanTrue)
+            }
+        }
 
         guard let mainScreen = NSScreen.main ?? NSScreen.screens.first else {
             return (false, "No display found")
@@ -324,5 +352,20 @@ public enum MacSystemControlBridge {
             AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
         }
         return (true, label)
+    }
+
+    private static func resolveTargetWindow(for appElement: AXUIElement) -> AXUIElement? {
+        for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, attr as CFString, &ref) == .success, let ref {
+                return (ref as! AXUIElement)
+            }
+        }
+        var listRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &listRef) == .success,
+           let windows = listRef as? [AXUIElement], let first = windows.first {
+            return first
+        }
+        return nil
     }
 }
