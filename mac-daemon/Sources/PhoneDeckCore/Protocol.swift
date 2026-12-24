@@ -1,0 +1,547 @@
+import Foundation
+
+/// Wire protocol version shared with the Android client.
+public let phoneDeckProtocolVersion = 1
+
+/// Discriminator for all JSON-over-WebSocket messages.
+public enum MessageType: String, Codable, Sendable {
+    case authRequest = "auth_request"
+    case authOk = "auth_ok"
+    case authError = "auth_error"
+    case stateSnapshot = "state_snapshot"
+    case focusChanged = "focus_changed"
+    case telemetry = "telemetry"
+    case actionInvoke = "action_invoke"
+    case actionResult = "action_result"
+    case queryPorts = "query_ports"
+    case portList = "port_list"
+    case killPort = "kill_port"
+    case queryBrowserTabs = "query_browser_tabs"
+    case browserTabs = "browser_tabs"
+    case browserTabOp = "browser_tab_op"
+    case screenStreamStart = "screen_stream_start"
+    case screenStreamStop = "screen_stream_stop"
+    case screenStreamStatus = "screen_stream_status"
+    case remoteInput = "remote_input"
+    case queryApps = "query_apps"
+    case appList = "app_list"
+    case launchApp = "launch_app"
+    case ping = "ping"
+    case pong = "pong"
+}
+
+/// Lightweight header decoded first to dispatch by message type.
+public struct WireHeader: Codable, Sendable {
+    public let v: Int
+    public let type: MessageType
+}
+
+/// Typed wire envelope matching protocol/schema.json.
+public struct WireEnvelope<Payload: Codable & Sendable>: Codable, Sendable {
+    public let v: Int
+    public let type: MessageType
+    public let payload: Payload
+
+    public init(type: MessageType, payload: Payload, v: Int = phoneDeckProtocolVersion) {
+        self.v = v
+        self.type = type
+        self.payload = payload
+    }
+}
+
+public struct AuthRequestPayload: Codable, Sendable, Equatable {
+    public let deviceId: String
+    public let deviceName: String
+    public let pin: String?
+    public let token: String?
+
+    public init(deviceId: String, deviceName: String, pin: String? = nil, token: String? = nil) {
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+        self.pin = pin
+        self.token = token
+    }
+}
+
+public struct AuthOkPayload: Codable, Sendable, Equatable {
+    public let token: String
+    public let hostName: String
+    public let chipName: String
+    public let pCoreCount: Int
+    public let eCoreCount: Int
+    public let totalRamBytes: UInt64
+
+    public init(
+        token: String,
+        hostName: String,
+        chipName: String,
+        pCoreCount: Int,
+        eCoreCount: Int,
+        totalRamBytes: UInt64
+    ) {
+        self.token = token
+        self.hostName = hostName
+        self.chipName = chipName
+        self.pCoreCount = pCoreCount
+        self.eCoreCount = eCoreCount
+        self.totalRamBytes = totalRamBytes
+    }
+}
+
+public struct AuthErrorPayload: Codable, Sendable, Equatable {
+    public let reason: String
+    public let message: String
+
+    public init(reason: String, message: String) {
+        self.reason = reason
+        self.message = message
+    }
+}
+
+public enum ActionKind: String, Codable, Sendable, Equatable {
+    case keystroke
+    case applescript
+    case shell
+    case killPortPicker = "kill_port_picker"
+    case toggleSimulator = "toggle_simulator"
+    case screenshot
+    case browserMuteTab = "browser_mute_tab"
+    case browserCopyUrl = "browser_copy_url"
+}
+
+public struct DeckAction: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let subtitle: String?
+    public let icon: String
+    public let accentHex: String?
+    public let kind: ActionKind
+    public let isToggle: Bool
+
+    public init(
+        id: String,
+        label: String,
+        subtitle: String? = nil,
+        icon: String,
+        accentHex: String? = nil,
+        kind: ActionKind,
+        isToggle: Bool = false
+    ) {
+        self.id = id
+        self.label = label
+        self.subtitle = subtitle
+        self.icon = icon
+        self.accentHex = accentHex
+        self.kind = kind
+        self.isToggle = isToggle
+    }
+}
+
+public struct DeckProfile: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let accentHex: String
+    public let bundleIds: [String]
+    public let columns: Int
+    public let actions: [DeckAction]
+
+    public init(
+        id: String,
+        name: String,
+        accentHex: String,
+        bundleIds: [String],
+        columns: Int,
+        actions: [DeckAction]
+    ) {
+        self.id = id
+        self.name = name
+        self.accentHex = accentHex
+        self.bundleIds = bundleIds
+        self.columns = columns
+        self.actions = actions
+    }
+}
+
+public struct PermissionStatus: Codable, Sendable, Equatable {
+    public let accessibility: Bool
+    public let automation: Bool
+    public let screenRecording: Bool
+
+    public init(accessibility: Bool, automation: Bool, screenRecording: Bool) {
+        self.accessibility = accessibility
+        self.automation = automation
+        self.screenRecording = screenRecording
+    }
+}
+
+public struct StateSnapshotPayload: Codable, Sendable, Equatable {
+    public let activeBundleId: String
+    public let activeAppName: String
+    public let macAwake: Bool
+    public let profile: DeckProfile
+    public let permissions: PermissionStatus
+    public let availableProfiles: [DeckProfile]
+
+    public init(
+        activeBundleId: String,
+        activeAppName: String,
+        macAwake: Bool,
+        profile: DeckProfile,
+        permissions: PermissionStatus,
+        availableProfiles: [DeckProfile]
+    ) {
+        self.activeBundleId = activeBundleId
+        self.activeAppName = activeAppName
+        self.macAwake = macAwake
+        self.profile = profile
+        self.permissions = permissions
+        self.availableProfiles = availableProfiles
+    }
+}
+
+public struct FocusChangedPayload: Codable, Sendable, Equatable {
+    public let bundleId: String
+    public let appName: String
+    public let macAwake: Bool
+    public let profile: DeckProfile
+
+    public init(bundleId: String, appName: String, macAwake: Bool, profile: DeckProfile) {
+        self.bundleId = bundleId
+        self.appName = appName
+        self.macAwake = macAwake
+        self.profile = profile
+    }
+}
+
+public enum RamPressure: String, Codable, Sendable, Equatable {
+    case normal
+    case warn
+    case critical
+}
+
+public enum ThermalLevel: String, Codable, Sendable, Equatable {
+    case nominal
+    case fair
+    case serious
+    case critical
+}
+
+public struct TelemetryPayload: Codable, Sendable, Equatable {
+    public let cpuTotalPct: Double
+    public let pCoreLoads: [Double]
+    public let eCoreLoads: [Double]
+    public let ramUsedBytes: UInt64
+    public let ramTotalBytes: UInt64
+    public let ramPressure: RamPressure
+    public let gpuUtilPct: Double
+    public let batteryPct: Int
+    public let batteryCharging: Bool
+    public let batteryWatts: Double
+    public let batteryMinutesLeft: Int
+    public let thermalState: ThermalLevel
+    public let tsMs: Int64
+
+    public init(
+        cpuTotalPct: Double,
+        pCoreLoads: [Double],
+        eCoreLoads: [Double],
+        ramUsedBytes: UInt64,
+        ramTotalBytes: UInt64,
+        ramPressure: RamPressure,
+        gpuUtilPct: Double,
+        batteryPct: Int,
+        batteryCharging: Bool,
+        batteryWatts: Double,
+        batteryMinutesLeft: Int,
+        thermalState: ThermalLevel,
+        tsMs: Int64
+    ) {
+        self.cpuTotalPct = cpuTotalPct
+        self.pCoreLoads = pCoreLoads
+        self.eCoreLoads = eCoreLoads
+        self.ramUsedBytes = ramUsedBytes
+        self.ramTotalBytes = ramTotalBytes
+        self.ramPressure = ramPressure
+        self.gpuUtilPct = gpuUtilPct
+        self.batteryPct = batteryPct
+        self.batteryCharging = batteryCharging
+        self.batteryWatts = batteryWatts
+        self.batteryMinutesLeft = batteryMinutesLeft
+        self.thermalState = thermalState
+        self.tsMs = tsMs
+    }
+}
+
+public struct ActionInvokePayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let actionId: String
+    public let profileId: String
+    public let args: [String: String]?
+
+    public init(requestId: String, actionId: String, profileId: String, args: [String: String]? = nil) {
+        self.requestId = requestId
+        self.actionId = actionId
+        self.profileId = profileId
+        self.args = args
+    }
+}
+
+public struct ActionResultPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let actionId: String
+    public let ok: Bool
+    public let message: String
+    public let durationMs: Int
+    public let toggleState: Bool?
+
+    public init(
+        requestId: String,
+        actionId: String,
+        ok: Bool,
+        message: String,
+        durationMs: Int,
+        toggleState: Bool? = nil
+    ) {
+        self.requestId = requestId
+        self.actionId = actionId
+        self.ok = ok
+        self.message = message
+        self.durationMs = durationMs
+        self.toggleState = toggleState
+    }
+}
+
+public struct QueryPortsPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+
+    public init(requestId: String) {
+        self.requestId = requestId
+    }
+}
+
+public struct ListeningPort: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(pid):\(port)" }
+    public let pid: Int32
+    public let process: String
+    public let port: Int
+    public let address: String
+
+    public init(pid: Int32, process: String, port: Int, address: String) {
+        self.pid = pid
+        self.process = process
+        self.port = port
+        self.address = address
+    }
+}
+
+public struct PortListPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let ports: [ListeningPort]
+
+    public init(requestId: String, ports: [ListeningPort]) {
+        self.requestId = requestId
+        self.ports = ports
+    }
+}
+
+public struct KillPortPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let pid: Int32
+    public let port: Int
+    public let force: Bool
+
+    public init(requestId: String, pid: Int32, port: Int, force: Bool = false) {
+        self.requestId = requestId
+        self.pid = pid
+        self.port = port
+        self.force = force
+    }
+}
+
+public struct PingPongPayload: Codable, Sendable, Equatable {
+    public let tsMs: Int64
+
+    public init(tsMs: Int64) {
+        self.tsMs = tsMs
+    }
+}
+
+// MARK: - Browser Tab Manager
+
+public struct QueryBrowserTabsPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let browser: String?
+
+    public init(requestId: String, browser: String? = nil) {
+        self.requestId = requestId
+        self.browser = browser
+    }
+}
+
+public struct BrowserTabItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { "\(windowIndex):\(tabIndex)" }
+    public let windowIndex: Int
+    public let tabIndex: Int
+    public let title: String
+    public let url: String
+    public let isActive: Bool
+
+    public init(windowIndex: Int, tabIndex: Int, title: String, url: String, isActive: Bool) {
+        self.windowIndex = windowIndex
+        self.tabIndex = tabIndex
+        self.title = title
+        self.url = url
+        self.isActive = isActive
+    }
+}
+
+public struct BrowserTabsPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let browser: String
+    public let tabs: [BrowserTabItem]
+
+    public init(requestId: String, browser: String, tabs: [BrowserTabItem]) {
+        self.requestId = requestId
+        self.browser = browser
+        self.tabs = tabs
+    }
+}
+
+public struct BrowserTabOpPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let browser: String?
+    public let op: String // "focus" | "close" | "reload" | "update_url" | "new_tab"
+    public let windowIndex: Int
+    public let tabIndex: Int
+    public let url: String?
+
+    public init(
+        requestId: String,
+        browser: String? = nil,
+        op: String,
+        windowIndex: Int = 1,
+        tabIndex: Int = 1,
+        url: String? = nil
+    ) {
+        self.requestId = requestId
+        self.browser = browser
+        self.op = op
+        self.windowIndex = windowIndex
+        self.tabIndex = tabIndex
+        self.url = url
+    }
+}
+
+// MARK: - Live Screen Stream & Remote Input
+
+public struct ScreenStreamStartPayload: Codable, Sendable, Equatable {
+    public let maxWidth: Int
+    public let fps: Int
+    public let quality: Double
+
+    public init(maxWidth: Int = 1280, fps: Int = 18, quality: Double = 0.62) {
+        self.maxWidth = maxWidth
+        self.fps = fps
+        self.quality = quality
+    }
+}
+
+public struct ScreenStreamStopPayload: Codable, Sendable, Equatable {
+    public init() {}
+}
+
+public struct ScreenStreamStatusPayload: Codable, Sendable, Equatable {
+    public let streaming: Bool
+    public let width: Int
+    public let height: Int
+    public let fps: Int
+    public let error: String?
+
+    public init(streaming: Bool, width: Int, height: Int, fps: Int, error: String? = nil) {
+        self.streaming = streaming
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.error = error
+    }
+}
+
+public struct RemoteInputPayload: Codable, Sendable, Equatable {
+    public let kind: String // "move" | "click" | "double_click" | "right_click" | "mouse_down" | "mouse_drag" | "mouse_up" | "scroll" | "text" | "key"
+    public let xNorm: Double?
+    public let yNorm: Double?
+    public let dx: Double?
+    public let dy: Double?
+    public let text: String?
+    public let key: String?
+    public let modifiers: [String]?
+
+    public init(
+        kind: String,
+        xNorm: Double? = nil,
+        yNorm: Double? = nil,
+        dx: Double? = nil,
+        dy: Double? = nil,
+        text: String? = nil,
+        key: String? = nil,
+        modifiers: [String]? = nil
+    ) {
+        self.kind = kind
+        self.xNorm = xNorm
+        self.yNorm = yNorm
+        self.dx = dx
+        self.dy = dy
+        self.text = text
+        self.key = key
+        self.modifiers = modifiers
+    }
+}
+
+// MARK: - Mac App Launcher & Companion Sync
+
+public struct QueryAppsPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+
+    public init(requestId: String) {
+        self.requestId = requestId
+    }
+}
+
+public struct MacAppItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { bundleId }
+    public let name: String
+    public let bundleId: String
+    public let isRunning: Bool
+    public let isFrontmost: Bool
+
+    public init(name: String, bundleId: String, isRunning: Bool, isFrontmost: Bool) {
+        self.name = name
+        self.bundleId = bundleId
+        self.isRunning = isRunning
+        self.isFrontmost = isFrontmost
+    }
+}
+
+public struct AppListPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let apps: [MacAppItem]
+
+    public init(requestId: String, apps: [MacAppItem]) {
+        self.requestId = requestId
+        self.apps = apps
+    }
+}
+
+public struct LaunchAppPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let bundleId: String?
+    public let name: String?
+    public let url: String?
+
+    public init(requestId: String, bundleId: String? = nil, name: String? = nil, url: String? = nil) {
+        self.requestId = requestId
+        self.bundleId = bundleId
+        self.name = name
+        self.url = url
+    }
+}

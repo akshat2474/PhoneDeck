@@ -1,0 +1,417 @@
+import Foundation
+import Network
+
+/// Snapshot of currently connected authenticated clients for UI reporting.
+public struct ConnectedClientInfo: Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let deviceId: String
+    public let deviceName: String
+    public let endpointDescription: String
+}
+
+/// Callback interface from WebSocketServer to the host coordinator.
+public protocol DeckServerDelegate: AnyObject, Sendable {
+    func currentSnapshot() async -> StateSnapshotPayload
+    func currentFrontBundleId() async -> String
+    func clientListDidChange(_ clients: [ConnectedClientInfo]) async
+}
+
+private final class ClientSession: @unchecked Sendable {
+    let id = UUID()
+    let connection: NWConnection
+    let endpointDescription: String
+    var authenticated = false
+    var wantsScreenStream = false
+    var deviceId = ""
+    var deviceName = ""
+
+    init(connection: NWConnection) {
+        self.connection = connection
+        self.endpointDescription = connection.endpoint.debugDescription
+    }
+}
+
+/// Native Network.framework WebSocket server with Bonjour (_phonedeck._tcp) advertisement.
+public actor WebSocketServer {
+    public let port: UInt16
+    private let authManager: AuthManager
+    private let hardware: HostHardwareInfo
+    private let actionExecutor: ActionExecutor
+    private let screenStreamer = ScreenStreamer()
+    private weak var delegate: DeckServerDelegate?
+
+    private let networkQueue = DispatchQueue(label: "com.phonedeck.ws", qos: .userInteractive)
+    private var listener: NWListener?
+    private var sessions: [UUID: ClientSession] = [:]
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    public init(
+        port: UInt16 = 7742,
+        authManager: AuthManager,
+        hardware: HostHardwareInfo,
+        actionExecutor: ActionExecutor
+    ) {
+        self.port = port
+        self.authManager = authManager
+        self.hardware = hardware
+        self.actionExecutor = actionExecutor
+    }
+
+    public func setDelegate(_ delegate: DeckServerDelegate) {
+        self.delegate = delegate
+    }
+
+    public func start() throws {
+        let wsOptions = NWProtocolWebSocket.Options()
+        wsOptions.autoReplyPing = true
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        params.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
+
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw NSError(domain: "PhoneDeck", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid port"])
+        }
+
+        let listener = try NWListener(using: params, on: nwPort)
+        listener.service = NWListener.Service(name: hardware.hostName, type: "_phonedeck._tcp")
+
+        listener.newConnectionHandler = { [weak self] connection in
+            Task { await self?.acceptConnection(connection) }
+        }
+        listener.stateUpdateHandler = { state in
+            if case .failed(let error) = state {
+                fputs("[PhoneDeck] Listener failed: \(error)\n", stderr)
+            }
+        }
+        listener.start(queue: networkQueue)
+        self.listener = listener
+    }
+
+    public func stop() async {
+        await screenStreamer.stop()
+        listener?.cancel()
+        listener = nil
+        for session in sessions.values {
+            session.connection.cancel()
+        }
+        sessions.removeAll()
+    }
+
+    public func broadcastFocusChanged(_ payload: FocusChangedPayload) {
+        broadcast(WireEnvelope(type: .focusChanged, payload: payload))
+    }
+
+    public func broadcastTelemetry(_ payload: TelemetryPayload) {
+        broadcast(WireEnvelope(type: .telemetry, payload: payload))
+    }
+
+    public func broadcastStateSnapshot(_ payload: StateSnapshotPayload) {
+        broadcast(WireEnvelope(type: .stateSnapshot, payload: payload))
+    }
+
+    public func authenticatedClientCount() -> Int {
+        sessions.values.filter(\.authenticated).count
+    }
+
+    private func acceptConnection(_ connection: NWConnection) {
+        let session = ClientSession(connection: connection)
+        sessions[session.id] = session
+
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                Task { await self?.removeSession(id: session.id) }
+            default:
+                break
+            }
+        }
+        connection.start(queue: networkQueue)
+        scheduleReceive(for: session)
+    }
+
+    private func scheduleReceive(for session: ClientSession) {
+        session.connection.receiveMessage { [weak self] content, context, _, error in
+            guard let self else { return }
+            if error != nil {
+                Task { await self.removeSession(id: session.id) }
+                return
+            }
+            if let data = content, !data.isEmpty, self.isWebSocketDataFrame(context) {
+                Task { await self.handleIncomingFrame(data, from: session) }
+            }
+            Task { await self.continueReceiving(for: session.id) }
+        }
+    }
+
+    private func continueReceiving(for sessionId: UUID) {
+        guard let session = sessions[sessionId] else { return }
+        scheduleReceive(for: session)
+    }
+
+    private nonisolated func isWebSocketDataFrame(_ context: NWConnection.ContentContext?) -> Bool {
+        guard let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata else {
+            return true
+        }
+        return meta.opcode == .text || meta.opcode == .binary
+    }
+
+    private func handleIncomingFrame(_ data: Data, from session: ClientSession) async {
+        guard let header = try? decoder.decode(WireHeader.self, from: data),
+              header.v == phoneDeckProtocolVersion else {
+            send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: "bad_frame", message: "Unsupported frame")), to: session)
+            return
+        }
+
+        if header.type == .ping {
+            await handlePing(data, from: session)
+            return
+        }
+
+        if header.type == .authRequest {
+            await handleAuthRequest(data, from: session)
+            return
+        }
+
+        guard session.authenticated else {
+            send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: "unauthenticated", message: "Authenticate first")), to: session)
+            return
+        }
+
+        await dispatchAuthenticated(type: header.type, data: data, from: session)
+    }
+
+    private func dispatchAuthenticated(type: MessageType, data: Data, from session: ClientSession) async {
+        if await dispatchDeckAndPorts(type: type, data: data, from: session) { return }
+        if await dispatchBrowserAndApps(type: type, data: data, from: session) { return }
+        await dispatchScreenAndInput(type: type, data: data, from: session)
+    }
+
+    private func dispatchDeckAndPorts(type: MessageType, data: Data, from session: ClientSession) async -> Bool {
+        switch type {
+        case .actionInvoke:
+            await handleActionInvoke(data, from: session)
+        case .queryPorts:
+            await handleQueryPorts(data, from: session)
+        case .killPort:
+            await handleKillPort(data, from: session)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func dispatchBrowserAndApps(type: MessageType, data: Data, from session: ClientSession) async -> Bool {
+        switch type {
+        case .queryBrowserTabs:
+            await handleQueryBrowserTabs(data, from: session)
+        case .browserTabOp:
+            await handleBrowserTabOp(data, from: session)
+        case .queryApps:
+            await handleQueryApps(data, from: session)
+        case .launchApp:
+            await handleLaunchApp(data, from: session)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func dispatchScreenAndInput(type: MessageType, data: Data, from session: ClientSession) async {
+        switch type {
+        case .screenStreamStart:
+            await handleScreenStreamStart(data, from: session)
+        case .screenStreamStop:
+            await handleScreenStreamStop(from: session)
+        case .remoteInput:
+            await handleRemoteInput(data)
+        default:
+            break
+        }
+    }
+
+    private func handlePing(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<PingPongPayload>.self, from: data) else { return }
+        send(WireEnvelope(type: .pong, payload: PingPongPayload(tsMs: env.payload.tsMs)), to: session)
+    }
+
+    private func handleAuthRequest(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<AuthRequestPayload>.self, from: data) else {
+            send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: "invalid_payload", message: "Malformed auth_request")), to: session)
+            return
+        }
+        switch await authManager.authenticate(env.payload) {
+        case .authorized(let token):
+            session.authenticated = true
+            session.deviceId = env.payload.deviceId
+            session.deviceName = env.payload.deviceName
+            let okPayload = AuthOkPayload(
+                token: token,
+                hostName: hardware.hostName,
+                chipName: hardware.chipName,
+                pCoreCount: hardware.pCoreCount,
+                eCoreCount: hardware.eCoreCount,
+                totalRamBytes: hardware.totalRamBytes
+            )
+            send(WireEnvelope(type: .authOk, payload: okPayload), to: session)
+            if let snapshot = await delegate?.currentSnapshot() {
+                send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
+            }
+            await notifyClientsChanged()
+
+        case .rejected(let reason, let message):
+            send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: reason, message: message)), to: session)
+        }
+    }
+
+    private func handleActionInvoke(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<ActionInvokePayload>.self, from: data) else { return }
+        let frontBundle = await delegate?.currentFrontBundleId() ?? ""
+        let result = await actionExecutor.execute(env.payload, frontBundleId: frontBundle)
+        send(WireEnvelope(type: .actionResult, payload: result), to: session)
+    }
+
+    private func handleQueryPorts(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<QueryPortsPayload>.self, from: data) else { return }
+        let list = await actionExecutor.queryPorts(requestId: env.payload.requestId)
+        send(WireEnvelope(type: .portList, payload: list), to: session)
+    }
+
+    private func handleKillPort(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<KillPortPayload>.self, from: data) else { return }
+        let result = await actionExecutor.killPort(env.payload)
+        send(WireEnvelope(type: .actionResult, payload: result), to: session)
+        let updated = await actionExecutor.queryPorts(requestId: env.payload.requestId)
+        send(WireEnvelope(type: .portList, payload: updated), to: session)
+    }
+
+    private func handleQueryBrowserTabs(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<QueryBrowserTabsPayload>.self, from: data) else { return }
+        let frontBundle = await delegate?.currentFrontBundleId() ?? ""
+        let (browser, tabs) = await BrowserBridge.listTabs(browser: env.payload.browser, frontBundleId: frontBundle)
+        let payload = BrowserTabsPayload(requestId: env.payload.requestId, browser: browser, tabs: tabs)
+        send(WireEnvelope(type: .browserTabs, payload: payload), to: session)
+    }
+
+    private func handleBrowserTabOp(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<BrowserTabOpPayload>.self, from: data) else { return }
+        let frontBundle = await delegate?.currentFrontBundleId() ?? ""
+        let res = await BrowserBridge.performTabOp(env.payload, frontBundleId: frontBundle)
+        send(
+            WireEnvelope(
+                type: .actionResult,
+                payload: ActionResultPayload(
+                    requestId: env.payload.requestId,
+                    actionId: "browser.tab.\(env.payload.op)",
+                    ok: res.ok,
+                    message: res.message,
+                    durationMs: 0
+                )
+            ),
+            to: session
+        )
+        // Immediately push refreshed tab list back to phone
+        let (browser, tabs) = await BrowserBridge.listTabs(browser: res.browser, frontBundleId: frontBundle)
+        send(WireEnvelope(type: .browserTabs, payload: BrowserTabsPayload(requestId: env.payload.requestId, browser: browser, tabs: tabs)), to: session)
+    }
+
+    private func handleScreenStreamStart(_ data: Data, from session: ClientSession) async {
+        let config = (try? decoder.decode(WireEnvelope<ScreenStreamStartPayload>.self, from: data))?.payload
+            ?? ScreenStreamStartPayload()
+        session.wantsScreenStream = true
+        let status = await screenStreamer.start(config: config) { [weak self] framePacket in
+            Task { await self?.broadcastBinaryFrame(framePacket) }
+        }
+        send(WireEnvelope(type: .screenStreamStatus, payload: status), to: session)
+    }
+
+    private func handleScreenStreamStop(from session: ClientSession) async {
+        session.wantsScreenStream = false
+        let anyStreaming = sessions.values.contains { $0.authenticated && $0.wantsScreenStream }
+        if !anyStreaming {
+            await screenStreamer.stop()
+        }
+        send(WireEnvelope(type: .screenStreamStatus, payload: ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0)), to: session)
+    }
+
+    private func handleRemoteInput(_ data: Data) async {
+        guard let env = try? decoder.decode(WireEnvelope<RemoteInputPayload>.self, from: data) else { return }
+        _ = await RemoteInputInjector.inject(env.payload)
+    }
+
+    private func handleQueryApps(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<QueryAppsPayload>.self, from: data) else { return }
+        let apps = await AppLauncherBridge.listApps()
+        send(WireEnvelope(type: .appList, payload: AppListPayload(requestId: env.payload.requestId, apps: apps)), to: session)
+    }
+
+    private func handleLaunchApp(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<LaunchAppPayload>.self, from: data) else { return }
+        let res = await AppLauncherBridge.launch(env.payload)
+        send(
+            WireEnvelope(
+                type: .actionResult,
+                payload: ActionResultPayload(
+                    requestId: env.payload.requestId,
+                    actionId: "mac.launch_app",
+                    ok: res.ok,
+                    message: res.message,
+                    durationMs: 0
+                )
+            ),
+            to: session
+        )
+        let apps = await AppLauncherBridge.listApps()
+        send(WireEnvelope(type: .appList, payload: AppListPayload(requestId: env.payload.requestId, apps: apps)), to: session)
+    }
+
+    private func removeSession(id: UUID) async {
+        guard let removed = sessions.removeValue(forKey: id) else { return }
+        removed.connection.cancel()
+        let anyStreaming = sessions.values.contains { $0.authenticated && $0.wantsScreenStream }
+        if !anyStreaming {
+            await screenStreamer.stop()
+        }
+        if removed.authenticated {
+            await notifyClientsChanged()
+        }
+    }
+
+    private func notifyClientsChanged() async {
+        let list = sessions.values.filter(\.authenticated).map {
+            ConnectedClientInfo(
+                id: $0.id,
+                deviceId: $0.deviceId,
+                deviceName: $0.deviceName,
+                endpointDescription: $0.endpointDescription
+            )
+        }
+        await delegate?.clientListDidChange(list)
+    }
+
+    private func broadcast<T: Codable & Sendable>(_ envelope: WireEnvelope<T>) {
+        guard let data = try? encoder.encode(envelope) else { return }
+        for session in sessions.values where session.authenticated {
+            sendRawText(data, to: session)
+        }
+    }
+
+    private func broadcastBinaryFrame(_ data: Data) {
+        for session in sessions.values where session.authenticated && session.wantsScreenStream {
+            let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
+            let context = NWConnection.ContentContext(identifier: "binFrame", metadata: [metadata])
+            session.connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+        }
+    }
+
+    private func send<T: Codable & Sendable>(_ envelope: WireEnvelope<T>, to session: ClientSession) {
+        guard let data = try? encoder.encode(envelope) else { return }
+        sendRawText(data, to: session)
+    }
+
+    private func sendRawText(_ data: Data, to session: ClientSession) {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
+        let context = NWConnection.ContentContext(identifier: "textFrame", metadata: [metadata])
+        session.connection.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+}
