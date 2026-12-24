@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -155,7 +157,6 @@ fun MacScreenView(
     var textDraft by remember { mutableStateOf("") }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var lastPointerNorm by remember { mutableStateOf(0.5 to 0.5) }
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     var keyboardBarHeightPx by remember { mutableIntStateOf(0) }
 
     val stats = statsState.value
@@ -176,7 +177,6 @@ fun MacScreenView(
     val useH264Surface = (streamStatus.codec ?: "h264") == "h264"
 
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val activeTopBarPx = if (topBarHeightPx > 0) topBarHeightPx.toFloat() else with(density) { 42.dp.toPx() }
     val activeKeyBarPx = if (keyboardBarHeightPx > 0) keyboardBarHeightPx.toFloat() else with(density) { 44.dp.toPx() }
 
     var sawImeOpen by remember { mutableStateOf(false) }
@@ -217,7 +217,7 @@ fun MacScreenView(
         sawImeOpen = false
     }
 
-    // Pure 1x vertical shift when typing; returns smoothly to 0f when done.
+    // Pure 1x vertical shift when typing; HUD lives in left/right black rails so top edge is 100% unobstructed.
     val targetPanY = if (showKeyboardBar && containerSize.width > 0 && containerSize.height > 0) {
         val estimatedImePx = if (imeBottomPx > 0) imeBottomPx.toFloat() else containerSize.height * 0.56f
         ScreenViewportMath.computeKeyboardFocusTransform(
@@ -226,7 +226,7 @@ fun MacScreenView(
             containerHeight = containerSize.height.toFloat(),
             videoWidth = videoWidth,
             videoHeight = videoHeight,
-            topBarPx = activeTopBarPx,
+            topBarPx = 0f,
             keyboardCoveredBottomPx = estimatedImePx + activeKeyBarPx
         ).panY
     } else {
@@ -330,19 +330,20 @@ fun MacScreenView(
             }
         }
 
-        // Always-visible top HUD bar (Deck, App/Window, Hz, Click/Scroll/Drag, R-Click, Keyboard)
+        // Always-visible Left & Right side rails placed in the unused black pillarbox margins
+        // so 100% of the Mac display stays unobstructed (and all controls remain visible above the keyboard).
         val activeSourceLabel = streamStatus.windowTitle
             ?.takeIf { it.isNotBlank() }
-            ?.take(14)
+            ?.take(10)
             ?: "App / Full"
+        val liveFps = if (stats.hasVideo) stats.fps else (jpegFrame?.fps ?: 0)
 
-        ScreenFloatingHud(
+        ScreenLeftSideRail(
             hasActiveVideo = hasActiveVideo,
-            liveFps = if (stats.hasVideo) stats.fps else (jpegFrame?.fps ?: 0),
+            liveFps = liveFps,
             preferredFps = preferredFps,
             sourceLabel = activeSourceLabel,
             streamStatus = streamStatus,
-            pointerMode = pointerMode,
             showKeyboardBar = showKeyboardBar,
             onExitToDeck = onExitToDeck,
             onOpenWindowSwitcher = {
@@ -351,6 +352,15 @@ fun MacScreenView(
             },
             onToggleFps = onToggleFps,
             onSwitchDisplay = onSwitchDisplay,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(start = 6.dp, top = 4.dp)
+        )
+
+        ScreenRightSideRail(
+            pointerMode = pointerMode,
+            showKeyboardBar = showKeyboardBar,
             onCyclePointerMode = {
                 pointerMode = when (pointerMode) {
                     ScreenPointerMode.CLICK -> ScreenPointerMode.SCROLL
@@ -371,9 +381,9 @@ fun MacScreenView(
                 }
             },
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 6.dp)
-                .onSizeChanged { topBarHeightPx = it.height + with(density) { 10.dp.roundToPx() } }
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.displayCutout)
+                .padding(end = 6.dp, top = 4.dp)
         )
 
         if (showKeyboardBar) {
@@ -446,79 +456,163 @@ fun MacScreenView(
 }
 
 @Composable
-private fun ScreenFloatingHud(
+private fun ScreenLeftSideRail(
     hasActiveVideo: Boolean,
     liveFps: Int,
     preferredFps: Int,
     sourceLabel: String,
     streamStatus: ScreenStreamStatusPayload,
-    pointerMode: ScreenPointerMode,
     showKeyboardBar: Boolean,
     onExitToDeck: () -> Unit,
     onOpenWindowSwitcher: () -> Unit,
     onToggleFps: () -> Unit,
     onSwitchDisplay: () -> Unit,
-    onCyclePointerMode: () -> Unit,
-    onRightClick: () -> Unit,
-    onToggleKeyboard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    Column(
         modifier = modifier
+            .width(68.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(DeckColors.Canvas.copy(alpha = 0.84f))
+            .background(DeckColors.Canvas.copy(alpha = 0.88f))
             .border(1.dp, DeckColors.Hairline, RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HudControl(label = "Deck", active = false, onClick = onExitToDeck)
-        HudControl(
+        SideRailButton(label = "Deck", active = false, onClick = onExitToDeck)
+        SideRailButton(
             label = sourceLabel,
             active = streamStatus.windowId != null,
             onClick = onOpenWindowSwitcher
         )
-        if (hasActiveVideo) {
-            Text(
-                text = "${liveFps}fps",
-                color = DeckColors.InkSecondary,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 11.sp,
-                    fontFeatureSettings = "tnum"
-                )
-            )
-        }
-        HudControl(
-            label = "${preferredFps}Hz",
+        SideRailHzButton(
+            preferredFps = preferredFps,
+            liveFps = if (hasActiveVideo) liveFps else null,
             active = preferredFps >= 120,
             onClick = onToggleFps
         )
         val displayCount = streamStatus.displayCount ?: 1
-        if (displayCount > 1 && streamStatus.windowId == null) {
+        if (displayCount > 1 && streamStatus.windowId == null && !showKeyboardBar) {
             val activeIdx = (streamStatus.displayIndex ?: 0) + 1
-            HudControl(
+            SideRailButton(
                 label = "D$activeIdx/$displayCount",
                 active = false,
                 onClick = onSwitchDisplay
             )
         }
-        HudControl(
+    }
+}
+
+@Composable
+private fun ScreenRightSideRail(
+    pointerMode: ScreenPointerMode,
+    showKeyboardBar: Boolean,
+    onCyclePointerMode: () -> Unit,
+    onRightClick: () -> Unit,
+    onToggleKeyboard: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(68.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(DeckColors.Canvas.copy(alpha = 0.88f))
+            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(10.dp))
+            .padding(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        SideRailButton(
             label = pointerMode.label,
             active = pointerMode != ScreenPointerMode.CLICK,
             onClick = onCyclePointerMode
         )
-        HudControl(
+        SideRailButton(
             label = "R-Click",
             active = false,
             onClick = onRightClick
         )
-        HudIconButton(active = showKeyboardBar, onClick = onToggleKeyboard) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (showKeyboardBar) DeckColors.InkPrimary else DeckColors.SurfaceRaised)
+                .clickable(onClick = onToggleKeyboard),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = Icons.Rounded.Keyboard,
                 contentDescription = "Keyboard",
                 tint = if (showKeyboardBar) DeckColors.Canvas else DeckColors.InkSecondary,
                 modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SideRailButton(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SideRailHzButton(
+    preferredFps: Int,
+    liveFps: Int?,
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "${preferredFps}Hz",
+            color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            lineHeight = 11.sp,
+            maxLines = 1
+        )
+        if (liveFps != null && liveFps > 0) {
+            Text(
+                text = "${liveFps}fps",
+                color = if (active) DeckColors.Canvas.copy(alpha = 0.85f) else DeckColors.InkSecondary,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1
             )
         }
     }

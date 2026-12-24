@@ -98,16 +98,18 @@ private final class H264VideoEncoder: @unchecked Sendable {
         )
         guard status == noErr, let created = sessionOpt else { return nil }
 
-        let bitrate = fps >= 90 ? 26_000_000 : (fps >= 50 ? 16_000_000 : 8_000_000)
+        let bitrate = fps >= 90 ? 16_000_000 : (fps >= 50 ? 12_000_000 : 6_000_000)
+        let peakBytesPerSec = Int(Double(bitrate) * 1.5 / 8.0)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Baseline_AutoLevel)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrate as CFNumber)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: max(30, Int(Double(fps) * 1.5)) as CFNumber)
-        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 1.5 as CFNumber)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_DataRateLimits, value: [peakBytesPerSec, 1] as CFArray)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: max(120, fps * 5) as CFNumber)
+        VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 5.0 as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(created)
         self.session = created
     }
@@ -436,8 +438,11 @@ public actor ScreenStreamer {
             let streamConfig = SCStreamConfiguration()
             streamConfig.width = targetWidth
             streamConfig.height = targetHeight
-            streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(targetFps))
-            streamConfig.queueDepth = 2
+            // Give a small VSync phase-jitter margin (e.g. 1/144s for 120Hz displays) so ProMotion frames
+            // arriving 0.05ms early (< 8.333ms) aren't falsely skipped by SCStream's interval gate.
+            let captureTimescale = targetFps >= 120 ? 144 : (targetFps >= 60 ? 64 : targetFps)
+            streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(captureTimescale))
+            streamConfig.queueDepth = 6
             streamConfig.showsCursor = true
             streamConfig.pixelFormat = encoder != nil
                 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange

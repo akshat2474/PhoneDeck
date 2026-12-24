@@ -23,14 +23,117 @@ private final class ClientSession: @unchecked Sendable {
     let endpointDescription: String
     var authenticated = false
     var wantsScreenStream = false
-    var inFlightVideoFrames = 0
-    var needsKeyframe = true
     var deviceId = ""
     var deviceName = ""
 
     init(connection: NWConnection) {
         self.connection = connection
         self.endpointDescription = connection.endpoint.debugDescription
+    }
+}
+
+/// Strictly ordered, lock-synchronized binary video broadcaster that avoids per-frame Swift Task
+/// creation and actor contention at 120fps, preventing out-of-order H.264 frames and keyframe storms.
+private final class VideoFrameBroadcaster: @unchecked Sendable {
+    private final class Target {
+        let connection: NWConnection
+        var inFlight = 0
+        var needsKeyframe = true
+        var lastKeyframeRequestNs: UInt64 = 0
+
+        init(connection: NWConnection) {
+            self.connection = connection
+        }
+    }
+
+    private let lock = NSLock()
+    private let sendQueue = DispatchQueue(label: "com.phonedeck.ws.video", qos: .userInteractive)
+    private var targets: [UUID: Target] = [:]
+
+    func register(sessionId: UUID, connection: NWConnection) {
+        lock.lock()
+        targets[sessionId] = Target(connection: connection)
+        lock.unlock()
+    }
+
+    func unregister(sessionId: UUID) {
+        lock.lock()
+        targets.removeValue(forKey: sessionId)
+        lock.unlock()
+    }
+
+    func unregisterAll() {
+        lock.lock()
+        targets.removeAll()
+        lock.unlock()
+    }
+
+    func broadcast(_ data: Data, onRequestKeyframe: @escaping @Sendable () -> Void) {
+        sendQueue.async { [weak self] in
+            self?.sendOrdered(data, onRequestKeyframe: onRequestKeyframe)
+        }
+    }
+
+    private func sendOrdered(_ data: Data, onRequestKeyframe: @escaping @Sendable () -> Void) {
+        let isH264 = BinaryFrameCodec.isH264Packet(data)
+        let isKeyframe = BinaryFrameCodec.isKeyframePacket(data)
+        let maxInFlight = isH264 ? 8 : 2
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        var shouldRequestKey = false
+        var sends: [(UUID, NWConnection)] = []
+
+        lock.lock()
+        for (sessionId, target) in targets {
+            if isH264 {
+                if target.needsKeyframe && !isKeyframe {
+                    continue
+                }
+                if target.inFlight >= maxInFlight {
+                    if !isKeyframe {
+                        target.needsKeyframe = true
+                        if nowNs - target.lastKeyframeRequestNs >= 500_000_000 {
+                            target.lastKeyframeRequestNs = nowNs
+                            shouldRequestKey = true
+                        }
+                        continue
+                    }
+                }
+                if isKeyframe {
+                    target.needsKeyframe = false
+                }
+            } else if target.inFlight >= maxInFlight {
+                continue
+            }
+
+            target.inFlight += 1
+            sends.append((sessionId, target.connection))
+        }
+        lock.unlock()
+
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
+        let context = NWConnection.ContentContext(identifier: "binFrame", metadata: [metadata])
+        for (sessionId, connection) in sends {
+            connection.send(
+                content: data,
+                contentContext: context,
+                isComplete: true,
+                completion: .contentProcessed { [weak self] _ in
+                    self?.decrementInFlight(sessionId: sessionId)
+                }
+            )
+        }
+
+        if shouldRequestKey {
+            onRequestKeyframe()
+        }
+    }
+
+    private func decrementInFlight(sessionId: UUID) {
+        lock.lock()
+        if let target = targets[sessionId] {
+            target.inFlight = max(0, target.inFlight - 1)
+        }
+        lock.unlock()
     }
 }
 
@@ -42,6 +145,7 @@ public actor WebSocketServer {
     private let hardware: HostHardwareInfo
     private let actionExecutor: ActionExecutor
     private let screenStreamer = ScreenStreamer()
+    private let videoBroadcaster = VideoFrameBroadcaster()
     private weak var delegate: DeckServerDelegate?
 
     private let networkQueue = DispatchQueue(label: "com.phonedeck.ws", qos: .userInteractive)
@@ -119,6 +223,7 @@ public actor WebSocketServer {
     }
 
     public func stop() async {
+        videoBroadcaster.unregisterAll()
         await screenStreamer.stop()
         listener?.cancel()
         listener = nil
@@ -352,16 +457,20 @@ public actor WebSocketServer {
         let config = (try? decoder.decode(WireEnvelope<ScreenStreamStartPayload>.self, from: data))?.payload
             ?? ScreenStreamStartPayload()
         session.wantsScreenStream = true
-        session.needsKeyframe = true
-        session.inFlightVideoFrames = 0
-        let status = await screenStreamer.start(config: config) { [weak self] framePacket in
-            Task { await self?.broadcastBinaryFrame(framePacket) }
+        videoBroadcaster.register(sessionId: session.id, connection: session.connection)
+        let broadcaster = videoBroadcaster
+        let streamer = screenStreamer
+        let status = await screenStreamer.start(config: config) { framePacket in
+            broadcaster.broadcast(framePacket) {
+                Task { await streamer.requestKeyframe() }
+            }
         }
         send(WireEnvelope(type: .screenStreamStatus, payload: status), to: session)
     }
 
     private func handleScreenStreamStop(from session: ClientSession) async {
         session.wantsScreenStream = false
+        videoBroadcaster.unregister(sessionId: session.id)
         let anyStreaming = sessions.values.contains { $0.authenticated && $0.wantsScreenStream }
         if !anyStreaming {
             await screenStreamer.stop()
@@ -419,6 +528,7 @@ public actor WebSocketServer {
     }
 
     private func removeSession(id: UUID) async {
+        videoBroadcaster.unregister(sessionId: id)
         guard let removed = sessions.removeValue(forKey: id) else { return }
         removed.connection.cancel()
         let anyStreaming = sessions.values.contains { $0.authenticated && $0.wantsScreenStream }
@@ -447,55 +557,6 @@ public actor WebSocketServer {
         for session in sessions.values where session.authenticated {
             sendRawText(data, to: session)
         }
-    }
-
-    private func broadcastBinaryFrame(_ data: Data) async {
-        let isH264 = BinaryFrameCodec.isH264Packet(data)
-        let isKeyframe = BinaryFrameCodec.isKeyframePacket(data)
-        let maxInFlight = isH264 ? 2 : 1
-        var requestKey = false
-
-        for session in sessions.values where session.authenticated && session.wantsScreenStream {
-            if isH264 {
-                if session.needsKeyframe && !isKeyframe {
-                    continue
-                }
-                if session.inFlightVideoFrames >= maxInFlight {
-                    if !isKeyframe {
-                        session.needsKeyframe = true
-                        requestKey = true
-                        continue
-                    }
-                }
-                if isKeyframe {
-                    session.needsKeyframe = false
-                }
-            } else if session.inFlightVideoFrames >= maxInFlight {
-                continue
-            }
-
-            session.inFlightVideoFrames += 1
-            let sessionId = session.id
-            let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
-            let context = NWConnection.ContentContext(identifier: "binFrame", metadata: [metadata])
-            session.connection.send(
-                content: data,
-                contentContext: context,
-                isComplete: true,
-                completion: .contentProcessed { [weak self] _ in
-                    Task { await self?.markVideoFrameComplete(for: sessionId) }
-                }
-            )
-        }
-
-        if requestKey {
-            await screenStreamer.requestKeyframe()
-        }
-    }
-
-    private func markVideoFrameComplete(for sessionId: UUID) {
-        guard let session = sessions[sessionId] else { return }
-        session.inFlightVideoFrames = max(0, session.inFlightVideoFrames - 1)
     }
 
     private func send<T: Codable & Sendable>(_ envelope: WireEnvelope<T>, to session: ClientSession) {

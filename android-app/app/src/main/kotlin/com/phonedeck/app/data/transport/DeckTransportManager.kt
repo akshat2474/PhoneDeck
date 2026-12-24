@@ -410,6 +410,7 @@ class DeckTransportManager(context: Context) {
     ) {
         activeDisplayIndex = displayIndex
         activeWindowId = windowId
+        h264Decoder.setTargetFpsHint(fps)
         val req = ScreenStreamStartPayload(
             maxWidth = maxWidth,
             fps = fps,

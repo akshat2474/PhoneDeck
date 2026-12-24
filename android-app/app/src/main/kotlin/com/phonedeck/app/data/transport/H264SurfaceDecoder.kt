@@ -3,17 +3,14 @@ package com.phonedeck.app.data.transport
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.view.Surface
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
 data class H264AccessUnit(
     val width: Int,
@@ -31,17 +28,23 @@ data class ScreenStreamStats(
 )
 
 /**
- * Ultra-low-latency hardware H.264 (AVC) decoder rendering zero-copy onto a Surface/TextureView.
- * Uses a minimal 2-slot queue + KEY_LOW_LATENCY + KEY_OPERATING_RATE=120 to eliminate frame buffering lag.
+ * Zero-polling asynchronous hardware H.264 (AVC) decoder rendering zero-copy onto a Surface/TextureView.
+ * Uses MediaCodec.Callback on a dedicated URGENT_DISPLAY HandlerThread so input feeding and output
+ * rendering never block each other, preserves H.264 P-frame reference integrity under bursts, and hints
+ * Surface.setFrameRate(120Hz) so LTPO OLED displays stay locked at peak refresh rate.
  */
 class H264SurfaceDecoder(private val scope: CoroutineScope) {
     private val _stats = MutableStateFlow(ScreenStreamStats())
     val stats: StateFlow<ScreenStreamStats> = _stats.asStateFlow()
 
-    private val queue = Channel<H264AccessUnit>(
-        capacity = 2,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
+    private val lock = Any()
+    private val pendingUnits = ArrayDeque<H264AccessUnit>(16)
+    private val availableInputIndices = ArrayDeque<Int>(8)
+
+    private val codecThread = HandlerThread("PhoneDeck-H264", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply {
+        start()
+    }
+    private val codecHandler = Handler(codecThread.looper)
 
     @Volatile
     private var activeSurface: Surface? = null
@@ -50,146 +53,185 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
     private var surfaceVersion: Int = 0
 
     @Volatile
+    private var targetFpsHint: Int = 120
+
+    @Volatile
     private var lastKeyframe: H264AccessUnit? = null
 
-    private var decodeJob: Job? = null
+    @Volatile
+    private var isShutdown = false
+
     private var codec: MediaCodec? = null
     private var configuredWidth = 0
     private var configuredHeight = 0
     private var configuredSurfaceVersion = -1
     private var awaitingKeyframe = true
     private var ptsCounterUs = 0L
-    private var fpsWindowStart = System.currentTimeMillis()
+    private var fpsWindowStartMs = System.currentTimeMillis()
     private var fpsWindowCount = 0
-    private var measuredFps = 0
+    private var lastReportedFps = 0
+    private var hasReportedFirstFrame = false
 
-    init {
-        startDecodeLoop()
+    fun setTargetFpsHint(fps: Int) {
+        targetFpsHint = fps.coerceIn(30, 120)
+        val surface = activeSurface ?: return
+        applySurfaceFrameRateHint(surface, targetFpsHint)
     }
 
     fun attachSurface(surface: Surface) {
         activeSurface = surface
         surfaceVersion++
-        awaitingKeyframe = true
-        lastKeyframe?.let { queue.trySend(it) }
+        applySurfaceFrameRateHint(surface, targetFpsHint)
+        codecHandler.post {
+            synchronized(lock) {
+                awaitingKeyframe = true
+                lastKeyframe?.let { kf ->
+                    pendingUnits.clear()
+                    pendingUnits.addLast(kf)
+                }
+            }
+            pumpCodecOnHandlerThread()
+        }
     }
 
     fun detachSurface(surface: Surface) {
         if (activeSurface === surface) {
             activeSurface = null
             surfaceVersion++
-            awaitingKeyframe = true
+            codecHandler.post {
+                releaseCodecLocked()
+                synchronized(lock) {
+                    awaitingKeyframe = true
+                    pendingUnits.clear()
+                    availableInputIndices.clear()
+                }
+            }
         }
     }
 
     fun enqueue(unit: H264AccessUnit) {
+        if (isShutdown) return
         if (unit.isKeyframe) {
             lastKeyframe = unit
         }
-        queue.trySend(unit)
+        synchronized(lock) {
+            if (unit.isKeyframe && pendingUnits.size >= 4) {
+                // Fast-forward cleanly to the fresh IDR keyframe without breaking reference frames.
+                pendingUnits.clear()
+            } else if (pendingUnits.size >= MAX_PENDING_UNITS) {
+                // Never drop a single P-frame mid-GOP; resync cleanly on the next keyframe instead.
+                pendingUnits.clear()
+                awaitingKeyframe = true
+                if (!unit.isKeyframe) return
+            }
+            pendingUnits.addLast(unit)
+        }
+        codecHandler.post { pumpCodecOnHandlerThread() }
     }
 
     fun reset() {
         lastKeyframe = null
-        awaitingKeyframe = true
-        measuredFps = 0
-        fpsWindowCount = 0
-        while (queue.tryReceive().isSuccess) {
-            // Drain stale frames
+        codecHandler.post {
+            releaseCodecLocked()
+            synchronized(lock) {
+                pendingUnits.clear()
+                availableInputIndices.clear()
+                awaitingKeyframe = true
+            }
+            fpsWindowCount = 0
+            lastReportedFps = 0
+            hasReportedFirstFrame = false
+            fpsWindowStartMs = System.currentTimeMillis()
+            _stats.value = ScreenStreamStats()
         }
-        _stats.value = ScreenStreamStats()
     }
 
     fun shutdown() {
-        decodeJob?.cancel()
-        decodeJob = null
-        releaseCodec()
-        queue.close()
-    }
-
-    private fun startDecodeLoop() {
-        decodeJob?.cancel()
-        decodeJob = scope.launch(Dispatchers.Default) {
-            val bufferInfo = MediaCodec.BufferInfo()
-            while (isActive) {
-                val unit = queue.receiveCatching().getOrNull() ?: break
-                processAccessUnit(unit, bufferInfo)
+        isShutdown = true
+        codecHandler.post {
+            releaseCodecLocked()
+            synchronized(lock) {
+                pendingUnits.clear()
+                availableInputIndices.clear()
             }
-            releaseCodec()
+            codecThread.quitSafely()
         }
     }
 
-    private fun processAccessUnit(unit: H264AccessUnit, bufferInfo: MediaCodec.BufferInfo) {
+    private fun pumpCodecOnHandlerThread() {
+        if (isShutdown) return
         val surface = activeSurface ?: return
         if (!surface.isValid) return
 
-        val needsReconfigure = codec == null ||
-            configuredWidth != unit.width ||
-            configuredHeight != unit.height ||
-            configuredSurfaceVersion != surfaceVersion
+        while (true) {
+            val nextUnit = synchronized(lock) { pendingUnits.firstOrNull() } ?: return
 
-        if (needsReconfigure) {
-            if (!unit.isKeyframe) return
-            if (!configureCodec(surface, unit.width, unit.height)) return
-            awaitingKeyframe = false
+            val needsReconfigure = codec == null ||
+                configuredWidth != nextUnit.width ||
+                configuredHeight != nextUnit.height ||
+                configuredSurfaceVersion != surfaceVersion
+
+            if (needsReconfigure) {
+                if (!nextUnit.isKeyframe) {
+                    synchronized(lock) {
+                        if (pendingUnits.isNotEmpty()) pendingUnits.removeFirst()
+                    }
+                    continue
+                }
+                if (!configureCodec(surface, nextUnit.width, nextUnit.height)) {
+                    return
+                }
+                awaitingKeyframe = false
+            }
+
+            if (awaitingKeyframe && !nextUnit.isKeyframe) {
+                synchronized(lock) {
+                    if (pendingUnits.isNotEmpty()) pendingUnits.removeFirst()
+                }
+                continue
+            }
+
+            val inputIdx = synchronized(lock) {
+                if (availableInputIndices.isEmpty()) -1 else availableInputIndices.removeFirst()
+            }
+            if (inputIdx < 0) return
+
+            val unit = synchronized(lock) {
+                if (pendingUnits.isEmpty()) null else pendingUnits.removeFirst()
+            }
+            if (unit == null) {
+                synchronized(lock) { availableInputIndices.addFirst(inputIdx) }
+                return
+            }
+
+            if (unit.isKeyframe) awaitingKeyframe = false
+            queueUnitToCodec(inputIdx, unit)
         }
+    }
 
-        if (awaitingKeyframe && !unit.isKeyframe) return
-        if (unit.isKeyframe) awaitingKeyframe = false
-
+    private fun queueUnitToCodec(inputIdx: Int, unit: H264AccessUnit) {
         val activeCodec = codec ?: return
         runCatching {
-            val inIdx = activeCodec.dequeueInputBuffer(4_000L)
-            if (inIdx >= 0) {
-                val inBuf = activeCodec.getInputBuffer(inIdx)
-                inBuf?.clear()
-                inBuf?.put(unit.data)
-                ptsCounterUs += 8_333L
-                val flags = if (unit.isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                activeCodec.queueInputBuffer(inIdx, 0, unit.data.size, ptsCounterUs, flags)
+            val inBuf = activeCodec.getInputBuffer(inputIdx) ?: return
+            inBuf.clear()
+            if (unit.data.size > inBuf.capacity()) {
+                return
             }
-            drainOutputs(activeCodec, bufferInfo, unit.width, unit.height)
+            inBuf.put(unit.data)
+            ptsCounterUs += 8_333L
+            val flags = if (unit.isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            activeCodec.queueInputBuffer(inputIdx, 0, unit.data.size, ptsCounterUs, flags)
         }.onFailure {
-            releaseCodec()
+            releaseCodecLocked()
             awaitingKeyframe = true
         }
     }
 
-    private fun drainOutputs(
-        activeCodec: MediaCodec,
-        bufferInfo: MediaCodec.BufferInfo,
-        width: Int,
-        height: Int
-    ) {
-        var outIdx = activeCodec.dequeueOutputBuffer(bufferInfo, 1_000L)
-        while (outIdx >= 0) {
-            activeCodec.releaseOutputBuffer(outIdx, true)
-            recordRenderedFrame(width, height)
-            outIdx = activeCodec.dequeueOutputBuffer(bufferInfo, 0L)
-        }
-    }
-
-    private fun recordRenderedFrame(width: Int, height: Int) {
-        val now = System.currentTimeMillis()
-        fpsWindowCount++
-        val elapsed = now - fpsWindowStart
-        if (elapsed >= 1000L) {
-            measuredFps = ((fpsWindowCount * 1000.0) / elapsed).toInt().coerceAtLeast(1)
-            fpsWindowCount = 0
-            fpsWindowStart = now
-        }
-        val reportedFps = if (measuredFps > 0) measuredFps else fpsWindowCount
-        _stats.value = ScreenStreamStats(
-            hasVideo = true,
-            width = width,
-            height = height,
-            fps = reportedFps,
-            codec = "h264"
-        )
-    }
-
     private fun configureCodec(surface: Surface, width: Int, height: Int): Boolean {
-        releaseCodec()
+        releaseCodecLocked()
+        synchronized(lock) { availableInputIndices.clear() }
+        applySurfaceFrameRateHint(surface, targetFpsHint)
+
         return runCatching {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -197,7 +239,41 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
             }
             format.setInteger(MediaFormat.KEY_OPERATING_RATE, 120)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+
             val created = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            created.setCallback(
+                object : MediaCodec.Callback() {
+                    override fun onInputBufferAvailable(mc: MediaCodec, index: Int) {
+                        if (mc !== codec || isShutdown) return
+                        synchronized(lock) { availableInputIndices.addLast(index) }
+                        pumpCodecOnHandlerThread()
+                    }
+
+                    override fun onOutputBufferAvailable(
+                        mc: MediaCodec,
+                        index: Int,
+                        info: MediaCodec.BufferInfo
+                    ) {
+                        if (mc !== codec || isShutdown) return
+                        runCatching {
+                            mc.releaseOutputBuffer(index, true)
+                            recordRenderedFrame(configuredWidth, configuredHeight)
+                        }.onFailure {
+                            releaseCodecLocked()
+                            awaitingKeyframe = true
+                        }
+                    }
+
+                    override fun onError(mc: MediaCodec, e: MediaCodec.CodecException) {
+                        if (mc !== codec) return
+                        releaseCodecLocked()
+                        awaitingKeyframe = true
+                    }
+
+                    override fun onOutputFormatChanged(mc: MediaCodec, format: MediaFormat) = Unit
+                },
+                codecHandler
+            )
             created.configure(format, surface, null, 0)
             created.start()
             codec = created
@@ -206,12 +282,61 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
             configuredSurfaceVersion = surfaceVersion
             true
         }.getOrElse {
-            releaseCodec()
+            releaseCodecLocked()
             false
         }
     }
 
-    private fun releaseCodec() {
+    private fun recordRenderedFrame(width: Int, height: Int) {
+        val now = System.currentTimeMillis()
+        fpsWindowCount++
+        val elapsed = now - fpsWindowStartMs
+
+        if (!hasReportedFirstFrame) {
+            hasReportedFirstFrame = true
+            fpsWindowStartMs = now
+            _stats.value = ScreenStreamStats(
+                hasVideo = true,
+                width = width,
+                height = height,
+                fps = lastReportedFps,
+                codec = "h264"
+            )
+            return
+        }
+
+        if (elapsed >= 500L) {
+            val instantFps = ((fpsWindowCount * 1000.0) / elapsed).toInt().coerceAtLeast(1)
+            lastReportedFps = instantFps
+            fpsWindowCount = 0
+            fpsWindowStartMs = now
+            _stats.value = ScreenStreamStats(
+                hasVideo = true,
+                width = width,
+                height = height,
+                fps = instantFps,
+                codec = "h264"
+            )
+        }
+    }
+
+    private fun applySurfaceFrameRateHint(surface: Surface, fps: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface.isValid) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(
+                        fps.toFloat(),
+                        Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                        Surface.CHANGE_FRAME_RATE_ALWAYS
+                    )
+                } else {
+                    surface.setFrameRate(fps.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+                }
+            }
+        }
+    }
+
+    private fun releaseCodecLocked() {
         val existing = codec
         codec = null
         configuredWidth = 0
@@ -220,5 +345,9 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
             runCatching { existing.stop() }
             runCatching { existing.release() }
         }
+    }
+
+    companion object {
+        private const val MAX_PENDING_UNITS = 14
     }
 }
