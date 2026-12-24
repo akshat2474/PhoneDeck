@@ -151,9 +151,21 @@ fun SpotlightCommandDialog(
                             fontSize = 14.sp
                         ),
                         cursorBrush = SolidColor(DeckColors.SignalRed),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                         keyboardActions = KeyboardActions(
+                            onGo = {
+                                if (query.isNotBlank()) {
+                                    onRunSpotlight(query.trim(), true)
+                                    onDismiss()
+                                }
+                            },
                             onSearch = {
+                                if (query.isNotBlank()) {
+                                    onRunSpotlight(query.trim(), true)
+                                    onDismiss()
+                                }
+                            },
+                            onDone = {
                                 if (query.isNotBlank()) {
                                     onRunSpotlight(query.trim(), true)
                                     onDismiss()
