@@ -2,6 +2,7 @@ package com.phonedeck.app.data.transport
 
 import android.content.Context
 import android.os.Build
+import android.view.Surface
 import androidx.compose.ui.graphics.ImageBitmap
 import com.phonedeck.app.data.protocol.ActionInvokePayload
 import com.phonedeck.app.data.protocol.ActionResultPayload
@@ -108,6 +109,7 @@ data class DeckSessionState(
     val browserTabs: List<BrowserTabItem> = emptyList(),
     val macApps: List<MacAppItem> = emptyList(),
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
+    val preferredStreamFps: Int = 60,
     val toastMessage: String? = null,
     val authError: String? = null,
     val discoveredMacs: List<DiscoveredMac> = emptyList(),
@@ -163,6 +165,7 @@ class DeckTransportManager(context: Context) {
     private val nsdDiscovery = NsdDiscovery(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val frameDecoder = ScreenFrameDecoder()
+    private val h264Decoder = H264SurfaceDecoder(scope)
     private val demoController = DemoSessionController(scope)
 
     private val client = OkHttpClient.Builder()
@@ -179,6 +182,8 @@ class DeckTransportManager(context: Context) {
 
     private val _screenFrameState = MutableStateFlow<ScreenVideoFrame?>(null)
     val screenFrameState: StateFlow<ScreenVideoFrame?> = _screenFrameState.asStateFlow()
+
+    val screenStatsState: StateFlow<ScreenStreamStats> = h264Decoder.stats
 
     private var socket: WebSocket? = null
     private var pingJob: Job? = null
@@ -320,10 +325,18 @@ class DeckTransportManager(context: Context) {
         socket?.send(ProtocolCodec.encode("browser_tab_op", req))
     }
 
+    fun attachVideoSurface(surface: Surface) {
+        h264Decoder.attachSurface(surface)
+    }
+
+    fun detachVideoSurface(surface: Surface) {
+        h264Decoder.detachSurface(surface)
+    }
+
     fun startScreenStream(
-        maxWidth: Int = 1280,
-        fps: Int = 18,
-        quality: Double = 0.62,
+        maxWidth: Int = if (targetHost == USB_LOOPBACK_HOST) 1600 else 1280,
+        fps: Int = _deckState.value.preferredStreamFps,
+        quality: Double = 0.65,
         displayIndex: Int = activeDisplayIndex
     ) {
         activeDisplayIndex = displayIndex
@@ -331,9 +344,18 @@ class DeckTransportManager(context: Context) {
             maxWidth = maxWidth,
             fps = fps,
             quality = quality,
-            displayIndex = displayIndex
+            displayIndex = displayIndex,
+            codec = "h264"
         )
         socket?.send(ProtocolCodec.encode("screen_stream_start", req))
+    }
+
+    fun toggleStreamFps() {
+        val nextFps = if (_deckState.value.preferredStreamFps >= 120) 60 else 120
+        _deckState.update { it.copy(preferredStreamFps = nextFps) }
+        if (_deckState.value.workspaceMode == DeckWorkspaceMode.SCREEN) {
+            startScreenStream(fps = nextFps)
+        }
     }
 
     fun switchScreenDisplay() {
@@ -345,6 +367,7 @@ class DeckTransportManager(context: Context) {
     fun stopScreenStream() {
         socket?.send(ProtocolCodec.encode("screen_stream_stop", ScreenStreamStopPayload()))
         _screenFrameState.value = null
+        h264Decoder.reset()
         _deckState.update { it.copy(screenStatus = ScreenStreamStatusPayload(streaming = false)) }
     }
 
@@ -425,6 +448,7 @@ class DeckTransportManager(context: Context) {
 
     fun shutdown() {
         stopScreenStream()
+        h264Decoder.shutdown()
         demoController.stop()
         pingJob?.cancel()
         reconnectJob?.cancel()
@@ -460,9 +484,7 @@ class DeckTransportManager(context: Context) {
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            frameDecoder.decodeAsync(bytes, scope) { frame ->
-                _screenFrameState.value = frame
-            }
+            handleIncomingBinaryPacket(bytes)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -483,6 +505,25 @@ class DeckTransportManager(context: Context) {
             showToast("Demo: ${action.label} (${action.subtitle ?: "OK"})")
             delay(700)
             setActionState(action.id, ActionVisualState.IDLE, nextToggle)
+        }
+    }
+
+    private fun handleIncomingBinaryPacket(bytes: ByteString) {
+        val header = ScreenFrameDecoder.parseHeader(bytes) ?: return
+        if (header.frameType == ScreenFrameDecoder.FRAME_TYPE_H264) {
+            val payload = bytes.substring(ScreenFrameDecoder.HEADER_SIZE).toByteArray()
+            h264Decoder.enqueue(
+                H264AccessUnit(
+                    width = header.width,
+                    height = header.height,
+                    isKeyframe = header.isKeyframe,
+                    data = payload
+                )
+            )
+            return
+        }
+        frameDecoder.decodeJpegAsync(bytes, header, scope) { frame ->
+            _screenFrameState.value = frame
         }
     }
 
@@ -545,6 +586,7 @@ class DeckTransportManager(context: Context) {
                 msg.payload.displayIndex?.let { activeDisplayIndex = it }
                 if (!msg.payload.streaming) {
                     _screenFrameState.value = null
+                    h264Decoder.reset()
                 }
                 _deckState.update { it.copy(screenStatus = msg.payload) }
             }

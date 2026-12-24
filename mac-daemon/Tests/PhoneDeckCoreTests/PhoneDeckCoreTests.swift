@@ -328,6 +328,14 @@ final class PhoneDeckCoreTests: XCTestCase {
         let h = (Int(packet[6]) << 8) | Int(packet[7])
         XCTAssertEqual(w, 1280)
         XCTAssertEqual(h, 832)
+
+        let fakeNalu = Data([0x00, 0x00, 0x00, 0x01, 0x65, 0x88])
+        let h264Packet = BinaryFrameCodec.encodeH264Frame(width: 1600, height: 1040, isKeyframe: true, annexBData: fakeNalu)
+        XCTAssertTrue(BinaryFrameCodec.isH264Packet(h264Packet))
+        XCTAssertTrue(BinaryFrameCodec.isKeyframePacket(h264Packet))
+        let h264P = BinaryFrameCodec.encodeH264Frame(width: 1600, height: 1040, isKeyframe: false, annexBData: fakeNalu)
+        XCTAssertTrue(BinaryFrameCodec.isH264Packet(h264P))
+        XCTAssertFalse(BinaryFrameCodec.isKeyframePacket(h264P))
     }
 
     @MainActor

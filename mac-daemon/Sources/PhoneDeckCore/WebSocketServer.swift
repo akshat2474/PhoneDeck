@@ -23,7 +23,8 @@ private final class ClientSession: @unchecked Sendable {
     let endpointDescription: String
     var authenticated = false
     var wantsScreenStream = false
-    var isSendingVideoFrame = false
+    var inFlightVideoFrames = 0
+    var needsKeyframe = true
     var deviceId = ""
     var deviceName = ""
 
@@ -349,6 +350,8 @@ public actor WebSocketServer {
         let config = (try? decoder.decode(WireEnvelope<ScreenStreamStartPayload>.self, from: data))?.payload
             ?? ScreenStreamStartPayload()
         session.wantsScreenStream = true
+        session.needsKeyframe = true
+        session.inFlightVideoFrames = 0
         let status = await screenStreamer.start(config: config) { [weak self] framePacket in
             Task { await self?.broadcastBinaryFrame(framePacket) }
         }
@@ -426,10 +429,32 @@ public actor WebSocketServer {
         }
     }
 
-    private func broadcastBinaryFrame(_ data: Data) {
+    private func broadcastBinaryFrame(_ data: Data) async {
+        let isH264 = BinaryFrameCodec.isH264Packet(data)
+        let isKeyframe = BinaryFrameCodec.isKeyframePacket(data)
+        let maxInFlight = isH264 ? 4 : 1
+        var requestKey = false
+
         for session in sessions.values where session.authenticated && session.wantsScreenStream {
-            guard !session.isSendingVideoFrame else { continue }
-            session.isSendingVideoFrame = true
+            if isH264 {
+                if session.needsKeyframe && !isKeyframe {
+                    continue
+                }
+                if session.inFlightVideoFrames >= maxInFlight {
+                    if !isKeyframe {
+                        session.needsKeyframe = true
+                        requestKey = true
+                        continue
+                    }
+                }
+                if isKeyframe {
+                    session.needsKeyframe = false
+                }
+            } else if session.inFlightVideoFrames >= maxInFlight {
+                continue
+            }
+
+            session.inFlightVideoFrames += 1
             let sessionId = session.id
             let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
             let context = NWConnection.ContentContext(identifier: "binFrame", metadata: [metadata])
@@ -442,10 +467,15 @@ public actor WebSocketServer {
                 }
             )
         }
+
+        if requestKey {
+            await screenStreamer.requestKeyframe()
+        }
     }
 
     private func markVideoFrameComplete(for sessionId: UUID) {
-        sessions[sessionId]?.isSendingVideoFrame = false
+        guard let session = sessions[sessionId] else { return }
+        session.inFlightVideoFrames = max(0, session.inFlightVideoFrames - 1)
     }
 
     private func send<T: Codable & Sendable>(_ envelope: WireEnvelope<T>, to session: ClientSession) {

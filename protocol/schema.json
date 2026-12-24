@@ -144,10 +144,11 @@
       "type": "object",
       "required": ["maxWidth", "fps", "quality"],
       "properties": {
-        "maxWidth": { "type": "integer", "minimum": 640, "maximum": 1920 },
-        "fps": { "type": "integer", "minimum": 5, "maximum": 30 },
+        "maxWidth": { "type": "integer", "minimum": 640, "maximum": 2048 },
+        "fps": { "type": "integer", "minimum": 5, "maximum": 120 },
         "quality": { "type": "number", "minimum": 0.3, "maximum": 0.92 },
-        "displayIndex": { "type": ["integer", "null"], "minimum": 0 }
+        "displayIndex": { "type": ["integer", "null"], "minimum": 0 },
+        "codec": { "type": ["string", "null"], "enum": ["h264", "jpeg", null] }
       }
     },
     "ScreenStreamStatusPayload": {
@@ -160,6 +161,7 @@
         "fps": { "type": "integer", "minimum": 0 },
         "displayIndex": { "type": ["integer", "null"], "minimum": 0 },
         "displayCount": { "type": ["integer", "null"], "minimum": 0 },
+        "codec": { "type": ["string", "null"], "enum": ["h264", "jpeg", null] },
         "error": { "type": ["string", "null"] }
       }
     },

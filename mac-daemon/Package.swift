@@ -23,7 +23,8 @@ let package = Package(
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("Network"),
-                .linkedFramework("ScreenCaptureKit")
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("VideoToolbox")
             ]
         ),
         .executableTarget(

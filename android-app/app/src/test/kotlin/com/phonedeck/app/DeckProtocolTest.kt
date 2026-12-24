@@ -112,16 +112,30 @@ class DeckProtocolTest {
 
     @Test
     fun parsesBinaryScreenFrameHeader() {
-        val validPacket = of(
-            0x50, 0x44, 0x01, 0x00,
+        val validJpeg = of(
+            0x50, 0x44, 0x01, 0x01,
             0x05, 0x00, // 1280
             0x03, 0x40, // 832
             0xFF.toByte(), 0xD8.toByte()
         )
-        val header = ScreenFrameDecoder.parseHeader(validPacket)
-        assertNotNull(header)
-        assertEquals(1280, header!!.width)
-        assertEquals(832, header.height)
+        val jpegHeader = ScreenFrameDecoder.parseHeader(validJpeg)
+        assertNotNull(jpegHeader)
+        assertEquals(ScreenFrameDecoder.FRAME_TYPE_JPEG, jpegHeader!!.frameType)
+        assertEquals(1280, jpegHeader.width)
+        assertEquals(832, jpegHeader.height)
+
+        val validH264Key = of(
+            0x50, 0x44, 0x02, 0x01,
+            0x06, 0x40, // 1600
+            0x04, 0x10, // 1040
+            0x00, 0x00, 0x00, 0x01, 0x65
+        )
+        val h264Header = ScreenFrameDecoder.parseHeader(validH264Key)
+        assertNotNull(h264Header)
+        assertEquals(ScreenFrameDecoder.FRAME_TYPE_H264, h264Header!!.frameType)
+        assertTrue(h264Header.isKeyframe)
+        assertEquals(1600, h264Header.width)
+        assertEquals(1040, h264Header.height)
 
         val badMagic = of(0x00, 0x44, 0x01, 0x00, 0x05, 0x00, 0x03, 0x40, 0x01)
         assertNull(ScreenFrameDecoder.parseHeader(badMagic))

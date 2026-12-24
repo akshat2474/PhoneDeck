@@ -29,6 +29,7 @@ fi
 
 if [ "$RUN_ANDROID" = true ]; then
   echo "==> Running Android unit tests (android-app)..."
+  find "$ROOT_DIR/android-app/app/build" -name '* 2.*' -delete 2>/dev/null || true
   (cd "$ROOT_DIR/android-app" && ./gradlew testDebugUnitTest --no-daemon)
 fi
 
