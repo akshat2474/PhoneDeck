@@ -4,7 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DAEMON_DIR="$ROOT_DIR/mac-daemon"
 DIST_DIR="$ROOT_DIR/dist"
-APP_BUNDLE="$DIST_DIR/PhoneDeck.app"
+APP_BUNDLE="${PHONEDECK_APP_BUNDLE:-/Applications/PhoneDeck.app}"
+if [ ! -w "$(dirname "$APP_BUNDLE")" ]; then
+  APP_BUNDLE="$HOME/Applications/PhoneDeck.app"
+fi
 
 SCRATCH_DIR="/tmp/phonedeck-swift-build"
 STAGE_BUNDLE="$SCRATCH_DIR/PhoneDeck.app"
@@ -76,6 +79,8 @@ else
 fi
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$DIST_DIR"
+mkdir -p "$(dirname "$APP_BUNDLE")"
 ditto "$STAGE_BUNDLE" "$APP_BUNDLE"
-echo "Built and $SIGN_NOTE: $APP_BUNDLE"
+xattr -cr "$APP_BUNDLE" 2>/dev/null || true
+codesign --verify --deep --strict "$APP_BUNDLE"
+echo "Built, verified, and $SIGN_NOTE: $APP_BUNDLE"

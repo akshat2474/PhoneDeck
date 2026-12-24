@@ -23,8 +23,9 @@ Turn your Android phone into a **wireless / USB 120Hz context-aware Stream Deck,
 ### 1. Build & Launch the Mac Daemon
 ```bash
 ./scripts/build-mac-app.sh
-open dist/PhoneDeck.app
+open /Applications/PhoneDeck.app
 ```
+> Installing into `/Applications/PhoneDeck.app` keeps the signed app bundle outside iCloud Drive (`~/Desktop`) so macOS TCC validates Accessibility and Screen Recording cleanly.
 Click the **PhoneDeck** icon in the macOS Menu Bar to view your **6-digit Pairing PIN** / QR code, toggle **USB-only mode**, manage paired devices, and grant **Accessibility** / **Screen Recording** permissions.
 
 ### 2. Connect Your Android Phone (USB or Wi-Fi)

@@ -190,9 +190,13 @@ async def run_cadence_experiment(binary: str, port: int, hz: int, duration_s: fl
 
 async def main() -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    binary = os.path.join(root, "dist", "PhoneDeck.app", "Contents", "MacOS", "PhoneDeckDaemon")
-    if not os.path.exists(binary):
-        binary = os.path.join(root, "mac-daemon", ".build", "release", "PhoneDeckDaemon")
+    candidates = [
+        "/Applications/PhoneDeck.app/Contents/MacOS/PhoneDeckDaemon",
+        os.path.expanduser("~/Applications/PhoneDeck.app/Contents/MacOS/PhoneDeckDaemon"),
+        os.path.join(root, "dist", "PhoneDeck.app", "Contents", "MacOS", "PhoneDeckDaemon"),
+        os.path.join(root, "mac-daemon", ".build", "release", "PhoneDeckDaemon"),
+    ]
+    binary = next((p for p in candidates if os.path.exists(p)), candidates[0])
     if not os.path.exists(binary):
         print(f"Daemon binary not found at {binary}. Run scripts/build-mac-app.sh first.", file=sys.stderr)
         sys.exit(1)

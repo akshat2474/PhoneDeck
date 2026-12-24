@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_BIN="$ROOT_DIR/dist/PhoneDeck.app/Contents/MacOS/PhoneDeckDaemon"
+APP_BUNDLE="${PHONEDECK_APP_BUNDLE:-/Applications/PhoneDeck.app}"
+APP_BIN="$APP_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
 PLIST_PATH="$HOME/Library/LaunchAgents/com.phonedeck.daemon.plist"
 
 if [ ! -x "$APP_BIN" ]; then

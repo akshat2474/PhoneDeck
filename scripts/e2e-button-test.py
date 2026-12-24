@@ -241,7 +241,12 @@ async def run_e2e(binary: str, port: int = 17755) -> None:
 
 def main() -> None:
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    binary = os.path.join(root, "dist", "PhoneDeck.app", "Contents", "MacOS", "PhoneDeckDaemon")
+    candidates = [
+        "/Applications/PhoneDeck.app/Contents/MacOS/PhoneDeckDaemon",
+        os.path.expanduser("~/Applications/PhoneDeck.app/Contents/MacOS/PhoneDeckDaemon"),
+        os.path.join(root, "dist", "PhoneDeck.app", "Contents", "MacOS", "PhoneDeckDaemon"),
+    ]
+    binary = next((p for p in candidates if os.path.exists(p)), candidates[0])
     if not os.path.exists(binary):
         print(f"Binary not found at {binary}; run scripts/build-mac-app.sh first.", file=sys.stderr)
         sys.exit(1)
