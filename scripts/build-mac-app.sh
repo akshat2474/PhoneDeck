@@ -62,7 +62,7 @@ xattr -cr "$STAGE_BUNDLE"
 
 SIGN_IDENTITY="${PHONEDECK_CODESIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
-  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"PhoneDeck Local Dev"'; then
+  if security find-identity -p codesigning 2>/dev/null | grep -q '"PhoneDeck Local Dev"'; then
     SIGN_IDENTITY="PhoneDeck Local Dev"
   else
     DEV_CERT="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -73,6 +73,9 @@ fi
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
   SIGN_NOTE="ad-hoc signed"
+  # Ad-hoc CDHash changes on every build; purge stale TCC entries so ghost toggles never linger.
+  tccutil reset Accessibility com.phonedeck.daemon >/dev/null 2>&1 || true
+  tccutil reset ScreenCapture com.phonedeck.daemon >/dev/null 2>&1 || true
 else
   codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
   SIGN_NOTE="signed with '$SIGN_IDENTITY'"
