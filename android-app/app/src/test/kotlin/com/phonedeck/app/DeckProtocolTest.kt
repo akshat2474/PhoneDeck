@@ -7,6 +7,7 @@ import com.phonedeck.app.data.protocol.TelemetryPayload
 import com.phonedeck.app.data.transport.PairingUriParser
 import com.phonedeck.app.data.transport.ScreenFrameDecoder
 import com.phonedeck.app.data.transport.TelemetryFrame
+import com.phonedeck.app.ui.components.ScreenViewportMath
 import java.io.File
 import okio.ByteString.Companion.of
 import org.junit.Assert.assertEquals
@@ -150,5 +151,52 @@ class DeckProtocolTest {
 
         val badMagic = of(0x00, 0x44, 0x01, 0x00, 0x05, 0x00, 0x03, 0x40, 0x01)
         assertNull(ScreenFrameDecoder.parseHeader(badMagic))
+    }
+
+    @Test
+    fun centersAnyTappedTextboxAboveKeyboardAndInvertsTouchAccurately() {
+        val cw = 2340f
+        val ch = 1080f
+        val coveredBottom = 760f // Samsung IME + floating bar
+        val expectedVisibleCenterY = (ch - coveredBottom) / 2f // 160px
+
+        for (ny in listOf(0.06, 0.50, 0.92)) {
+            val tf = ScreenViewportMath.computeKeyboardFocusTransform(
+                targetNormX = 0.5,
+                targetNormY = ny,
+                containerWidth = cw,
+                containerHeight = ch,
+                videoWidth = 1600,
+                videoHeight = 1040,
+                keyboardCoveredBottomPx = coveredBottom,
+                currentZoom = 1.25f
+            )
+            val (renderedX, renderedY) = ScreenViewportMath.normalizedToScreen(
+                nx = 0.5,
+                ny = ny,
+                containerWidth = cw,
+                containerHeight = ch,
+                videoWidth = 1600,
+                videoHeight = 1040,
+                zoom = tf.zoom,
+                panX = tf.panX,
+                panY = tf.panY
+            )
+            assertEquals("Textbox at ny=$ny must center above keyboard", expectedVisibleCenterY, renderedY, 1.5f)
+
+            val (roundTripX, roundTripY) = ScreenViewportMath.screenToNormalized(
+                screenX = renderedX,
+                screenY = renderedY,
+                containerWidth = cw,
+                containerHeight = ch,
+                videoWidth = 1600,
+                videoHeight = 1040,
+                zoom = tf.zoom,
+                panX = tf.panX,
+                panY = tf.panY
+            )
+            assertEquals(0.5, roundTripX, 0.01)
+            assertEquals(ny, roundTripY, 0.01)
+        }
     }
 }
