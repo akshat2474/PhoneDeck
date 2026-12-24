@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "type": "browser_tabs",
+  "payload": {
+    "requestId": "tabs-001",
+    "browser": "Brave Browser",
+    "tabs": [
+      {
+        "windowIndex": 1,
+        "tabIndex": 1,
+        "title": "GitHub",
+        "url": "https://github.com/akshat2474/PhoneDeck",
+        "isActive": true
+      },
+      {
+        "windowIndex": 1,
+        "tabIndex": 2,
+        "title": "Android Developers",
+        "url": "https://developer.android.com",
+        "isActive": false
+      }
+    ]
+  }
+}

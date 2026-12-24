@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "screen_stream_status",
+  "payload": {
+    "streaming": true,
+    "width": 1280,
+    "height": 832,
+    "fps": 18,
+    "displayIndex": 0,
+    "displayCount": 2,
+    "error": null
+  }
+}

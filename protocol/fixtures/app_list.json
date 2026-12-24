@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "type": "app_list",
+  "payload": {
+    "requestId": "apps-001",
+    "apps": [
+      {
+        "name": "Brave Browser",
+        "bundleId": "com.brave.Browser",
+        "isRunning": true,
+        "isFrontmost": true
+      },
+      {
+        "name": "Xcode",
+        "bundleId": "com.apple.dt.Xcode",
+        "isRunning": false,
+        "isFrontmost": false
+      }
+    ]
+  }
+}
