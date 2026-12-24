@@ -125,11 +125,22 @@ public final class DaemonCoordinator: DeckServerDelegate {
     }
 
     public func refreshPermissions() {
-        permissions = PermissionChecker.currentStatus()
+        let updated = PermissionChecker.currentStatus()
+        let changed = updated != permissions
+        permissions = updated
+        if changed {
+            Task {
+                let snapshot = await currentSnapshot()
+                await server.broadcastStateSnapshot(snapshot)
+            }
+        }
     }
 
     public func requestAccessibilityPrompt() {
         _ = PermissionChecker.promptAccessibilityIfNeeded()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
         refreshPermissions()
     }
 
@@ -141,14 +152,42 @@ public final class DaemonCoordinator: DeckServerDelegate {
         refreshPermissions()
     }
 
+    public func revealAppInFinder() {
+        let bundleURL = Bundle.main.bundleURL
+        NSWorkspace.shared.activateFileViewerSelecting([bundleURL])
+    }
+
     public func restartDaemon() {
-        NSApplication.shared.terminate(nil)
+        let bundleURL = Bundle.main.bundleURL
+        let isAppBundle = bundleURL.pathExtension == "app"
+        let targetPath = isAppBundle ? bundleURL.path : ProcessInfo.processInfo.arguments[0]
+
+        Task {
+            await server.stop()
+            Self.spawnDetachedRelauncher(targetPath: targetPath, isAppBundle: isAppBundle)
+            await MainActor.run {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+
+    public nonisolated static func spawnDetachedRelauncher(targetPath: String, isAppBundle: Bool) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        let cmd = isAppBundle
+            ? "sleep 0.5; pgrep -x PhoneDeckDaemon >/dev/null || /usr/bin/open \"$1\""
+            : "sleep 0.5; pgrep -x PhoneDeckDaemon >/dev/null || (\"$1\" >/dev/null 2>&1 &)"
+        proc.arguments = ["-c", cmd, "--", targetPath]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
     }
 
     public func openProfilesConfig() {
-        Task {
-            let url = profileStore.configURL
-            NSWorkspace.shared.open(url)
+        let url = profileStore.configURL
+        if !NSWorkspace.shared.open(url) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 
@@ -220,6 +259,9 @@ public final class DaemonCoordinator: DeckServerDelegate {
                 if clientCount == 0 && !self.menuBarVisible {
                     try? await Task.sleep(for: .milliseconds(500))
                     continue
+                }
+                if self.menuBarVisible {
+                    self.refreshPermissions()
                 }
                 let sample = await self.telemetrySampler.sample()
                 self.lastTelemetry = sample

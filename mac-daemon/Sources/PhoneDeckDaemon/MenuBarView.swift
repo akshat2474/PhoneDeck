@@ -182,6 +182,20 @@ struct MenuBarView: View {
                 granted: coordinator.permissions.screenRecording,
                 onGrant: { coordinator.requestScreenRecordingPrompt() }
             )
+            if !coordinator.permissions.accessibility || !coordinator.permissions.screenRecording {
+                HStack {
+                    Text("After rebuild, remove (-) & re-add app, then Restart")
+                        .font(.system(size: 10))
+                        .foregroundStyle(MenuPalette.inkMuted)
+                    Spacer()
+                    quietLinkButton("Reveal") { coordinator.revealAppInFinder() }
+                }
+            }
+            if let err = coordinator.serverError, !err.isEmpty {
+                Text(err)
+                    .font(.system(size: 10))
+                    .foregroundStyle(MenuPalette.ember)
+            }
         }
     }
 

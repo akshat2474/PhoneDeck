@@ -81,12 +81,12 @@ public actor WebSocketServer {
             throw NSError(domain: "PhoneDeck", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid port"])
         }
 
+        let listener: NWListener
         if usbOnly {
             params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: nwPort)
-        }
-
-        let listener = try NWListener(using: params, on: nwPort)
-        if !usbOnly {
+            listener = try NWListener(using: params)
+        } else {
+            listener = try NWListener(using: params, on: nwPort)
             listener.service = NWListener.Service(name: hardware.hostName, type: "_phonedeck._tcp")
         }
 

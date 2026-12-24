@@ -344,6 +344,7 @@ class DeckTransportManager(context: Context) {
 
     fun stopScreenStream() {
         socket?.send(ProtocolCodec.encode("screen_stream_stop", ScreenStreamStopPayload()))
+        _screenFrameState.value = null
         _deckState.update { it.copy(screenStatus = ScreenStreamStatusPayload(streaming = false)) }
     }
 
@@ -542,6 +543,9 @@ class DeckTransportManager(context: Context) {
             }
             is IncomingMessage.ScreenStreamStatus -> {
                 msg.payload.displayIndex?.let { activeDisplayIndex = it }
+                if (!msg.payload.streaming) {
+                    _screenFrameState.value = null
+                }
                 _deckState.update { it.copy(screenStatus = msg.payload) }
             }
             is IncomingMessage.AppList -> _deckState.update { it.copy(macApps = msg.payload.apps) }
@@ -568,12 +572,21 @@ class DeckTransportManager(context: Context) {
 
     private fun handleActionResult(result: ActionResultPayload) {
         val visual = if (result.ok) ActionVisualState.SUCCESS else ActionVisualState.ERROR
-        setActionState(result.actionId, visual, result.toggleState)
+        val resolvedToggle = result.toggleState ?: resolveClientToggle(result)
+        setActionState(result.actionId, visual, resolvedToggle)
         showToast(result.message)
         scope.launch {
             delay(850)
-            setActionState(result.actionId, ActionVisualState.IDLE, result.toggleState)
+            setActionState(result.actionId, ActionVisualState.IDLE, resolvedToggle)
         }
+    }
+
+    private fun resolveClientToggle(result: ActionResultPayload): Boolean? {
+        if (!result.ok) return null
+        val action = _deckState.value.activeProfile.actions.firstOrNull { it.id == result.actionId }
+        if (action?.isToggle != true) return null
+        val prev = _deckState.value.actionFeedback[result.actionId]?.toggleActive ?: false
+        return !prev
     }
 
     private fun setActionState(actionId: String, state: ActionVisualState, toggleOverride: Boolean? = null) {

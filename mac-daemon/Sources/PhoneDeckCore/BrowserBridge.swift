@@ -12,8 +12,16 @@ public enum BrowserBridge {
         "google chrome": "Google Chrome"
     ]
 
+    private static let browserBundleIds: [String: String] = [
+        "Brave Browser": "com.brave.Browser",
+        "Google Chrome": "com.google.Chrome"
+    ]
+
     public static func listTabs(browser: String?, frontBundleId: String) async -> (browser: String, tabs: [BrowserTabItem]) {
         let targetApp = resolveBrowserAppName(explicit: browser, frontBundleId: frontBundleId)
+        guard isBrowserRunning(appName: targetApp) else {
+            return (targetApp, [])
+        }
         let script = """
         tell application "\(targetApp)"
             set out to ""
@@ -195,6 +203,13 @@ public enum BrowserBridge {
         case "update_url": return "Updated tab #\(op.tabIndex)"
         case "new_tab": return "Opened tab in \(targetApp)"
         default: return "Done"
+        }
+    }
+
+    private static func isBrowserRunning(appName: String) -> Bool {
+        guard let expectedBundleId = browserBundleIds[appName] else { return false }
+        return NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier?.caseInsensitiveCompare(expectedBundleId) == .orderedSame
         }
     }
 

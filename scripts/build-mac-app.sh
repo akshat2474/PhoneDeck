@@ -55,5 +55,21 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 PLIST
 
 xattr -cr "$APP_BUNDLE"
-codesign --force --deep --sign - --identifier com.phonedeck.daemon "$APP_BUNDLE"
-echo "Built and ad-hoc signed: $APP_BUNDLE"
+
+SIGN_IDENTITY="${PHONEDECK_CODESIGN_IDENTITY:-}"
+if [ -z "$SIGN_IDENTITY" ]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q '"PhoneDeck Local Dev"'; then
+    SIGN_IDENTITY="PhoneDeck Local Dev"
+  else
+    DEV_CERT="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
+    SIGN_IDENTITY="${DEV_CERT:--}"
+  fi
+fi
+
+if [ "$SIGN_IDENTITY" = "-" ]; then
+  codesign --force --deep --sign - --identifier com.phonedeck.daemon "$APP_BUNDLE"
+  echo "Built and ad-hoc signed: $APP_BUNDLE"
+else
+  codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$APP_BUNDLE"
+  echo "Built and signed with '$SIGN_IDENTITY': $APP_BUNDLE"
+fi
