@@ -113,6 +113,18 @@ public enum MacSystemControlBridge {
             }
             let res = await KeystrokeInjector.send(KeystrokeSpec(key: "v", modifiers: ["cmd"]))
             return (res.ok, res.ok ? "Pasted on Mac" : "Copied to Mac clipboard")
+        case "spotlight_run", "spotlight_type":
+            let query = (req.arg ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = await KeystrokeInjector.send(KeystrokeSpec(key: "space", modifiers: ["cmd"]))
+            if !query.isEmpty {
+                try? await Task.sleep(for: .milliseconds(160))
+                _ = await RemoteInputInjector.inject(RemoteInputPayload(kind: "text", text: query))
+                if req.op == "spotlight_run" {
+                    try? await Task.sleep(for: .milliseconds(180))
+                    _ = await KeystrokeInjector.send(KeystrokeSpec(key: "return", modifiers: []))
+                }
+            }
+            return (true, req.op == "spotlight_run" ? "Spotlight: \(query.prefix(24))" : "Typed in Spotlight")
         default:
             return (false, "Unknown system control: \(req.op)")
         }

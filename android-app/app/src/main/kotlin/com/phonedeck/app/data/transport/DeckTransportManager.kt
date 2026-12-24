@@ -26,9 +26,11 @@ import com.phonedeck.app.data.protocol.QueryBrowserTabsPayload
 import com.phonedeck.app.data.protocol.QueryPortsPayload
 import com.phonedeck.app.data.protocol.QueryWindowsPayload
 import com.phonedeck.app.data.protocol.RemoteInputPayload
+import com.phonedeck.app.data.protocol.RunShellPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStartPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStopPayload
+import com.phonedeck.app.data.protocol.ShellOutputPayload
 import com.phonedeck.app.data.protocol.SystemControlPayload
 import com.phonedeck.app.data.protocol.SystemControlStatePayload
 import com.phonedeck.app.data.protocol.TelemetryPayload
@@ -119,6 +121,8 @@ data class DeckSessionState(
     val macApps: List<MacAppItem> = emptyList(),
     val macWindows: List<MacWindowItem> = emptyList(),
     val systemControl: SystemControlStatePayload = SystemControlStatePayload(),
+    val shellHistory: List<ShellOutputPayload> = emptyList(),
+    val shellRunning: Boolean = false,
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
     val preferredStreamFps: Int = 60,
     val textInputFocus: TextInputFocusEvent = TextInputFocusEvent(),
@@ -572,6 +576,35 @@ class DeckTransportManager(context: Context) {
         socket?.send(ProtocolCodec.encode("system_control", req))
     }
 
+    fun runMacShell(command: String, openInTerminal: Boolean = false) {
+        val trimmed = command.trim()
+        if (trimmed.isEmpty()) return
+        _deckState.update { it.copy(shellRunning = true) }
+        val req = RunShellPayload(
+            requestId = UUID.randomUUID().toString(),
+            command = trimmed,
+            openInTerminal = openInTerminal
+        )
+        socket?.send(ProtocolCodec.encode("run_shell", req))
+    }
+
+    fun clearShellHistory() {
+        _deckState.update { it.copy(shellHistory = emptyList(), shellRunning = false) }
+    }
+
+    fun sendVoiceTextToMac(text: String, pressReturn: Boolean = false) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        sendRemoteInput(RemoteInputPayload(kind = "text", text = clean))
+        if (pressReturn) {
+            scope.launch {
+                delay(80)
+                sendRemoteInput(RemoteInputPayload(kind = "key", key = "return", modifiers = emptyList()))
+            }
+        }
+        showToast("Typed: ${clean.take(28)}")
+    }
+
     fun invokeGlobalAction(actionId: String) {
         if (actionId == "dev.kill_port") {
             _deckState.update { it.copy(showPortSheet = true) }
@@ -808,6 +841,12 @@ class DeckTransportManager(context: Context) {
             is IncomingMessage.WindowList -> _deckState.update { it.copy(macWindows = msg.payload.windows) }
             is IncomingMessage.AppList -> _deckState.update { it.copy(macApps = msg.payload.apps) }
             is IncomingMessage.SystemControlState -> _deckState.update { it.copy(systemControl = msg.payload) }
+            is IncomingMessage.ShellOutput -> _deckState.update { state ->
+                state.copy(
+                    shellRunning = false,
+                    shellHistory = (state.shellHistory + msg.payload).takeLast(12)
+                )
+            }
             else -> Unit
         }
     }

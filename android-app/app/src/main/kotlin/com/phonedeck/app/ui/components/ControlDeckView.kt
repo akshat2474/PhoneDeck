@@ -83,6 +83,9 @@ import kotlin.math.roundToInt
 fun MacControlDeckView(
     controlState: SystemControlStatePayload,
     onSystemControl: (op: String, value: Double?, arg: String?) -> Unit,
+    onOpenSpotlight: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onStartVoiceType: () -> Unit,
     onGlobalAction: (actionId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -102,8 +105,9 @@ fun MacControlDeckView(
         )
         WindowSnapModule(onSystemControl = onSystemControl)
         GlobalUtilitiesGrid(
-            micMuted = controlState.micMuted,
-            onToggleMicMute = { onSystemControl("toggle_mic_mute", null, null) },
+            onOpenSpotlight = onOpenSpotlight,
+            onOpenTerminal = onOpenTerminal,
+            onStartVoiceType = onStartVoiceType,
             onGlobalAction = onGlobalAction
         )
         Spacer(modifier = Modifier.height(6.dp))
@@ -192,15 +196,52 @@ private fun MediaAndFadersModule(
             }
         }
 
-        // Display Brightness Touch Fader
-        DottedTouchFader(
-            label = "BRI",
-            value = controlState.brightness.toFloat(),
-            activeColor = DeckColors.InkPrimary,
-            icon = Icons.Rounded.BrightnessHigh,
-            onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
-            modifier = Modifier.fillMaxWidth()
-        )
+        // Display Brightness Touch Fader + Mac Mic Hardware Mute Toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DottedTouchFader(
+                label = "BRI",
+                value = controlState.brightness.toFloat(),
+                activeColor = DeckColors.InkPrimary,
+                icon = Icons.Rounded.BrightnessHigh,
+                onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .height(42.dp)
+                    .width(58.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (controlState.micMuted) DeckColors.SignalRed else DeckColors.Surface)
+                    .border(1.dp, if (controlState.micMuted) DeckColors.SignalRed else DeckColors.Hairline, RoundedCornerShape(8.dp))
+                    .clickable { onSystemControl("toggle_mic_mute", null, null) },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (controlState.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                        contentDescription = "Toggle Mac mic mute",
+                        tint = DeckColors.InkPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (controlState.micMuted) "OFF" else "MIC",
+                        color = DeckColors.InkPrimary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 9.sp
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -415,7 +456,7 @@ private fun ClipboardBridgeModule(
             }
             CompactActionChip(
                 icon = Icons.AutoMirrored.Rounded.Send,
-                label = "Phone → Mac",
+                label = if (isUrl) "Send" else "Phone → Mac",
                 onClick = {
                     val phoneText = readPhoneClipboard()
                     if (phoneText != null) {
@@ -424,7 +465,7 @@ private fun ClipboardBridgeModule(
                         Toast.makeText(context, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
                     }
                 },
-                modifier = Modifier.weight(1.25f)
+                modifier = Modifier.weight(if (isUrl) 1f else 1.25f)
             )
             CompactActionChip(
                 icon = Icons.Rounded.ContentPasteGo,
@@ -502,8 +543,9 @@ private fun SnapPill(label: String, onClick: () -> Unit, modifier: Modifier = Mo
 
 @Composable
 private fun GlobalUtilitiesGrid(
-    micMuted: Boolean,
-    onToggleMicMute: () -> Unit,
+    onOpenSpotlight: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onStartVoiceType: () -> Unit,
     onGlobalAction: (String) -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -516,16 +558,34 @@ private fun GlobalUtilitiesGrid(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ModuleSectionLabel(code = "04", title = "MAC QUICK ACTIONS")
+        ModuleSectionLabel(code = "04", title = "MAC INTERACTIVE TOOLS")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UtilityKeyTile(
-                icon = if (micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                label = if (micMuted) "Mic Muted" else "Mic Live",
-                active = micMuted,
-                dangerDot = micMuted,
-                onClick = onToggleMicMute,
+                icon = Icons.Rounded.Search,
+                label = "Spotlight",
+                active = false,
+                dangerDot = false,
+                onClick = onOpenSpotlight,
                 modifier = Modifier.weight(1f)
             )
+            UtilityKeyTile(
+                icon = Icons.Rounded.Terminal,
+                label = "Terminal",
+                active = false,
+                dangerDot = false,
+                onClick = onOpenTerminal,
+                modifier = Modifier.weight(1f)
+            )
+            UtilityKeyTile(
+                icon = Icons.Rounded.Mic,
+                label = "Voice Type",
+                active = false,
+                dangerDot = false,
+                onClick = onStartVoiceType,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UtilityKeyTile(
                 icon = Icons.Rounded.CameraAlt,
                 label = "Screenshot",
@@ -540,24 +600,6 @@ private fun GlobalUtilitiesGrid(
                 active = false,
                 dangerDot = true,
                 onClick = { onGlobalAction("dev.kill_port") },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            UtilityKeyTile(
-                icon = Icons.Rounded.Search,
-                label = "Spotlight",
-                active = false,
-                dangerDot = false,
-                onClick = { onGlobalAction("sys.spotlight") },
-                modifier = Modifier.weight(1f)
-            )
-            UtilityKeyTile(
-                icon = Icons.Rounded.Terminal,
-                label = "Terminal",
-                active = false,
-                dangerDot = false,
-                onClick = { onGlobalAction("sys.terminal") },
                 modifier = Modifier.weight(1f)
             )
             UtilityKeyTile(

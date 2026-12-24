@@ -31,6 +31,8 @@ public enum MessageType: String, Codable, Sendable {
     case launchApp = "launch_app"
     case systemControl = "system_control"
     case systemControlState = "system_control_state"
+    case runShell = "run_shell"
+    case shellOutput = "shell_output"
     case ping = "ping"
     case pong = "pong"
 }
@@ -691,5 +693,33 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         self.brightness = brightness
         self.clipboardText = clipboardText
         self.clipboardChangeCount = clipboardChangeCount
+    }
+}
+
+public struct RunShellPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let command: String
+    public let openInTerminal: Bool
+
+    public init(requestId: String, command: String, openInTerminal: Bool = false) {
+        self.requestId = requestId
+        self.command = command
+        self.openInTerminal = openInTerminal
+    }
+}
+
+public struct ShellOutputPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let command: String
+    public let exitCode: Int32
+    public let output: String
+    public let durationMs: Int
+
+    public init(requestId: String, command: String, exitCode: Int32, output: String, durationMs: Int) {
+        self.requestId = requestId
+        self.command = command
+        self.exitCode = exitCode
+        self.output = output
+        self.durationMs = durationMs
     }
 }

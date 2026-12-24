@@ -3,8 +3,13 @@ package com.phonedeck.app.ui.deck
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.speech.RecognizerIntent
 import android.view.Surface
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -73,7 +78,9 @@ import com.phonedeck.app.ui.components.MacAppIcon
 import com.phonedeck.app.ui.components.MacAppsView
 import com.phonedeck.app.ui.components.MacControlDeckView
 import com.phonedeck.app.ui.components.MacScreenView
+import com.phonedeck.app.ui.components.MacTerminalDialog
 import com.phonedeck.app.ui.components.PairingOverlay
+import com.phonedeck.app.ui.components.SpotlightCommandDialog
 import com.phonedeck.app.ui.components.TactileKeycap
 import com.phonedeck.app.ui.components.dotMatrixBackdrop
 import com.phonedeck.app.ui.theme.DeckColors
@@ -95,6 +102,22 @@ fun DeckRoute(
     val session by transport.deckState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showPairingDialog by remember { mutableStateOf(false) }
+    var showSpotlightDialog by remember { mutableStateOf(false) }
+    var showTerminalDialog by remember { mutableStateOf(false) }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                haptics.keyRelease()
+                transport.sendVoiceTextToMac(spoken, pressReturn = false)
+            }
+        }
+    }
 
     // Deck & Apps stay comfortable vertical portrait; Mac Screen share locks strictly to horizontal landscape.
     LaunchedEffect(session.workspaceMode) {
@@ -139,6 +162,24 @@ fun DeckRoute(
                 haptics.keyPress()
             }
             transport.sendSystemControl(op = op, value = value, arg = arg)
+        },
+        onOpenSpotlight = {
+            haptics.keyPress()
+            showSpotlightDialog = true
+        },
+        onOpenTerminal = {
+            haptics.keyPress()
+            showTerminalDialog = true
+        },
+        onStartVoiceType = {
+            haptics.keyPress()
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to type on Mac")
+            }
+            runCatching { voiceLauncher.launch(intent) }.onFailure {
+                Toast.makeText(context, "Speech recognition unavailable on this device", Toast.LENGTH_SHORT).show()
+            }
         },
         onGlobalAction = { actionId ->
             haptics.keyPress()
@@ -208,6 +249,37 @@ fun DeckRoute(
         )
     }
 
+    if (showSpotlightDialog) {
+        SpotlightCommandDialog(
+            onRunSpotlight = { query, pressEnter ->
+                haptics.keyRelease()
+                transport.sendSystemControl(
+                    op = if (pressEnter) "spotlight_run" else "spotlight_type",
+                    arg = query
+                )
+            },
+            onOpenInScreen = { query ->
+                haptics.keyRelease()
+                transport.sendSystemControl(op = "spotlight_type", arg = query)
+                transport.setWorkspaceMode(DeckWorkspaceMode.SCREEN)
+            },
+            onDismiss = { showSpotlightDialog = false }
+        )
+    }
+
+    if (showTerminalDialog) {
+        MacTerminalDialog(
+            history = session.shellHistory,
+            running = session.shellRunning,
+            onRunCommand = { cmd, openInTerminal ->
+                haptics.keyPress()
+                transport.runMacShell(command = cmd, openInTerminal = openInTerminal)
+            },
+            onClearHistory = { transport.clearShellHistory() },
+            onDismiss = { showTerminalDialog = false }
+        )
+    }
+
     if (showPairingDialog) {
         PairingOverlay(
             currentHost = session.host,
@@ -240,6 +312,9 @@ fun DeckScreen(
     onKeyPressDown: () -> Unit,
     onInvokeAction: (DeckAction) -> Unit,
     onSystemControl: (op: String, value: Double?, arg: String?) -> Unit,
+    onOpenSpotlight: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onStartVoiceType: () -> Unit,
     onGlobalAction: (actionId: String) -> Unit,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit,
@@ -328,6 +403,9 @@ fun DeckScreen(
                             MacControlDeckView(
                                 controlState = session.systemControl,
                                 onSystemControl = onSystemControl,
+                                onOpenSpotlight = onOpenSpotlight,
+                                onOpenTerminal = onOpenTerminal,
+                                onStartVoiceType = onStartVoiceType,
                                 onGlobalAction = onGlobalAction,
                                 modifier = Modifier
                                     .weight(1f)
@@ -752,6 +830,9 @@ fun DeckScreenPortraitPreview() {
             onKeyPressDown = {},
             onInvokeAction = {},
             onSystemControl = { _, _, _ -> },
+            onOpenSpotlight = {},
+            onOpenTerminal = {},
+            onStartVoiceType = {},
             onGlobalAction = {},
             onSelectMode = {},
             onOpenPairing = {},

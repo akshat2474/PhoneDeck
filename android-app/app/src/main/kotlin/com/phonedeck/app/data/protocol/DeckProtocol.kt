@@ -305,6 +305,22 @@ data class SystemControlStatePayload(
     val clipboardChangeCount: Int = 0
 )
 
+@Serializable
+data class RunShellPayload(
+    val requestId: String,
+    val command: String,
+    val openInTerminal: Boolean = false
+)
+
+@Serializable
+data class ShellOutputPayload(
+    val requestId: String = "",
+    val command: String = "",
+    val exitCode: Int = 0,
+    val output: String = "",
+    val durationMs: Int = 0
+)
+
 sealed interface IncomingMessage {
     data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
     data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
@@ -319,6 +335,7 @@ sealed interface IncomingMessage {
     data class WindowList(val payload: WindowListPayload) : IncomingMessage
     data class AppList(val payload: AppListPayload) : IncomingMessage
     data class SystemControlState(val payload: SystemControlStatePayload) : IncomingMessage
+    data class ShellOutput(val payload: ShellOutputPayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
 }
@@ -353,6 +370,7 @@ object ProtocolCodec {
         "window_list" -> IncomingMessage.WindowList(json.decodeFromJsonElement(payload))
         "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
         "system_control_state" -> IncomingMessage.SystemControlState(json.decodeFromJsonElement(payload))
+        "shell_output" -> IncomingMessage.ShellOutput(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)
     }

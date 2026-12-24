@@ -352,6 +352,8 @@ public actor WebSocketServer {
             await handleLaunchApp(data, from: session)
         case .systemControl:
             await handleSystemControl(data, from: session)
+        case .runShell:
+            await handleRunShell(data, from: session)
         default:
             return false
         }
@@ -586,6 +588,23 @@ public actor WebSocketServer {
                     )
                 )
             }
+        }
+    }
+
+    private func handleRunShell(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<RunShellPayload>.self, from: data) else { return }
+        let sessionId = session.id
+        let req = env.payload
+        Task { [weak self] in
+            let output = await DevToolsBridge.runInteractiveShell(
+                requestId: req.requestId,
+                command: req.command,
+                openInTerminal: req.openInTerminal
+            )
+            await self?.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(type: .shellOutput, payload: output)
+            )
         }
     }
 

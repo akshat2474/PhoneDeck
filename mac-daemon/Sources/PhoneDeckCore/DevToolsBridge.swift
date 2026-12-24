@@ -142,6 +142,64 @@ public enum DevToolsBridge {
         return (false, err.isEmpty ? "Command failed" : String(err.prefix(48)))
     }
 
+    public static func runInteractiveShell(
+        requestId: String,
+        command: String,
+        openInTerminal: Bool
+    ) async -> ShellOutputPayload {
+        let start = ContinuousClock.now
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ShellOutputPayload(requestId: requestId, command: trimmed, exitCode: 1, output: "Empty command", durationMs: 0)
+        }
+
+        if openInTerminal {
+            let escaped = trimmed
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            let script = """
+            tell application "Terminal"
+                activate
+                do script "\(escaped)"
+            end tell
+            """
+            let res = await BrowserBridge.runRawAppleScript(script)
+            let elapsed = elapsedMs(since: start)
+            return ShellOutputPayload(
+                requestId: requestId,
+                command: trimmed,
+                exitCode: res.ok ? 0 : 1,
+                output: res.ok ? "Launched in Mac Terminal.app:\n$ \(trimmed)" : res.message,
+                durationMs: elapsed
+            )
+        }
+
+        let res = await ProcessRunner.run(executable: "/bin/zsh", arguments: ["-lc", trimmed])
+        let elapsed = elapsedMs(since: start)
+        let combined: String
+        if res.error.isEmpty {
+            combined = res.output
+        } else if res.output.isEmpty {
+            combined = res.error
+        } else {
+            combined = res.output + "\n" + res.error
+        }
+        let clipped = combined.count > 12_000 ? String(combined.prefix(12_000)) + "\n… [truncated]" : combined
+        let finalOut = clipped.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ShellOutputPayload(
+            requestId: requestId,
+            command: trimmed,
+            exitCode: res.ok ? 0 : 1,
+            output: finalOut.isEmpty ? "(no output)" : finalOut,
+            durationMs: elapsed
+        )
+    }
+
+    private static func elapsedMs(since start: ContinuousClock.Instant) -> Int {
+        let d = ContinuousClock.now - start
+        return max(0, Int((Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15).rounded()))
+    }
+
     private static func parseEndpoint(_ endpoint: String) -> (address: String, port: Int)? {
         guard let lastColon = endpoint.lastIndex(of: ":") else { return nil }
         let portStr = String(endpoint[endpoint.index(after: lastColon)...])
