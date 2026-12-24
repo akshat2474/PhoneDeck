@@ -68,7 +68,6 @@ enum class ActionVisualState {
 
 enum class DeckWorkspaceMode {
     DECK,
-    TABS,
     SCREEN,
     APPS
 }
@@ -358,6 +357,42 @@ class DeckTransportManager(context: Context) {
         socket?.send(ProtocolCodec.encode("browser_tab_op", req))
     }
 
+    fun focusBrowserTabInScreen(tab: BrowserTabItem) {
+        sendBrowserTabOp("focus", tab.windowIndex, tab.tabIndex)
+        ensureBrowserWindowStreamedIfPinned(_deckState.value.browserName)
+    }
+
+    fun openBrowserTabInScreen(url: String) {
+        sendBrowserTabOp("new_tab", url = url)
+        ensureBrowserWindowStreamedIfPinned(_deckState.value.browserName)
+    }
+
+    private fun ensureBrowserWindowStreamedIfPinned(browserName: String) {
+        if (activeWindowId == null) return
+        val match = findMatchingBrowserWindow(browserName)
+        if (match != null && match.windowId != activeWindowId) {
+            selectStreamWindow(match.windowId)
+            return
+        }
+        if (match == null) {
+            scope.launch {
+                delay(250)
+                queryMacWindows()
+                delay(250)
+                findMatchingBrowserWindow(browserName)?.let { selectStreamWindow(it.windowId) }
+            }
+        }
+    }
+
+    private fun findMatchingBrowserWindow(browserName: String): MacWindowItem? {
+        val isChrome = browserName.contains("Chrome", ignoreCase = true)
+        val expectedBundle = if (isChrome) "com.google.Chrome" else "com.brave.Browser"
+        return _deckState.value.macWindows.firstOrNull { win ->
+            win.bundleId.equals(expectedBundle, ignoreCase = true) ||
+                win.appName.contains(if (isChrome) "Chrome" else "Brave", ignoreCase = true)
+        }
+    }
+
     fun attachVideoSurface(surface: Surface) {
         h264Decoder.attachSurface(surface)
     }
@@ -521,11 +556,11 @@ class DeckTransportManager(context: Context) {
 
     private fun requestWorkspaceData(mode: DeckWorkspaceMode) {
         when (mode) {
-            DeckWorkspaceMode.TABS -> queryBrowserTabs()
             DeckWorkspaceMode.APPS -> queryMacApps()
             DeckWorkspaceMode.SCREEN -> {
                 queryMacWindows()
                 queryMacApps()
+                queryBrowserTabs()
                 startScreenStream()
             }
             DeckWorkspaceMode.DECK -> Unit

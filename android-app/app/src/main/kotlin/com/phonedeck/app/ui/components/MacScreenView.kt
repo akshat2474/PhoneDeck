@@ -1,6 +1,8 @@
 package com.phonedeck.app.ui.components
 
+import android.content.Intent
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +69,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -80,6 +84,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.phonedeck.app.data.protocol.BrowserTabItem
 import com.phonedeck.app.data.protocol.MacAppItem
 import com.phonedeck.app.data.protocol.MacWindowItem
 import com.phonedeck.app.data.protocol.RemoteInputPayload
@@ -118,6 +123,13 @@ fun MacScreenView(
     textInputFocus: TextInputFocusEvent,
     macWindows: List<MacWindowItem>,
     macApps: List<MacAppItem>,
+    browserName: String,
+    browserTabs: List<BrowserTabItem>,
+    onSelectBrowser: (String) -> Unit,
+    onFocusTab: (BrowserTabItem) -> Unit,
+    onReloadTab: (BrowserTabItem) -> Unit,
+    onCloseTab: (BrowserTabItem) -> Unit,
+    onOpenNewTab: (String) -> Unit,
     onRetryStream: () -> Unit,
     onToggleFps: () -> Unit,
     onSwitchDisplay: () -> Unit,
@@ -402,7 +414,10 @@ fun MacScreenView(
             activeWindowId = streamStatus.windowId,
             windows = macWindows,
             apps = macApps,
+            browserName = browserName,
+            browserTabs = browserTabs,
             onRefresh = onRefreshWindows,
+            onSelectBrowser = onSelectBrowser,
             onSelectFullDisplay = {
                 showWindowSwitcher = false
                 onSelectWindow(null)
@@ -410,6 +425,16 @@ fun MacScreenView(
             onSelectWindow = { win ->
                 showWindowSwitcher = false
                 onSelectWindow(win.windowId)
+            },
+            onFocusTab = { tab ->
+                showWindowSwitcher = false
+                onFocusTab(tab)
+            },
+            onReloadTab = onReloadTab,
+            onCloseTab = onCloseTab,
+            onOpenNewTab = { url ->
+                showWindowSwitcher = false
+                onOpenNewTab(url)
             },
             onLaunchApp = { app ->
                 showWindowSwitcher = false
@@ -788,17 +813,20 @@ private fun ScreenWindowSwitcherDialog(
     activeWindowId: Long?,
     windows: List<MacWindowItem>,
     apps: List<MacAppItem>,
+    browserName: String,
+    browserTabs: List<BrowserTabItem>,
     onRefresh: () -> Unit,
+    onSelectBrowser: (String) -> Unit,
     onSelectFullDisplay: () -> Unit,
     onSelectWindow: (MacWindowItem) -> Unit,
+    onFocusTab: (BrowserTabItem) -> Unit,
+    onReloadTab: (BrowserTabItem) -> Unit,
+    onCloseTab: (BrowserTabItem) -> Unit,
+    onOpenNewTab: (String) -> Unit,
     onLaunchApp: (MacAppItem) -> Unit,
     onDismiss: () -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
-    var appQuery by remember { mutableStateOf("") }
-    val filteredApps = remember(apps, appQuery) {
-        if (appQuery.isBlank()) apps else apps.filter { it.name.contains(appQuery, ignoreCase = true) }
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -807,8 +835,8 @@ private fun ScreenWindowSwitcherDialog(
         val shape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .heightIn(max = 310.dp)
+                .fillMaxWidth(0.78f)
+                .heightIn(max = 316.dp)
                 .clip(shape)
                 .background(DeckColors.Surface)
                 .border(1.dp, DeckColors.HairlineStrong, shape)
@@ -822,7 +850,8 @@ private fun ScreenWindowSwitcherDialog(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     HudControl(label = "Windows (${windows.size})", active = tab == 0, onClick = { tab = 0 })
-                    HudControl(label = "+ Open App", active = tab == 1, onClick = { tab = 1 })
+                    HudControl(label = "Tabs (${browserTabs.size})", active = tab == 1, onClick = { tab = 1 })
+                    HudControl(label = "+ Open App", active = tab == 2, onClick = { tab = 2 })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onRefresh, modifier = Modifier.size(30.dp)) {
@@ -834,50 +863,262 @@ private fun ScreenWindowSwitcherDialog(
                 }
             }
 
-            if (tab == 0) {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(bottom = 4.dp)
-                ) {
-                    item(key = "full_display") {
-                        WindowOptionRow(
-                            title = "Full Mac Display",
-                            subtitle = "Entire desktop screen",
-                            selected = activeWindowId == null,
-                            onClick = onSelectFullDisplay
-                        )
-                    }
-                    items(items = windows, key = { it.windowId }) { win ->
-                        WindowOptionRow(
-                            title = win.appName,
-                            subtitle = "${win.title} · ${win.width}×${win.height}",
-                            selected = activeWindowId == win.windowId,
-                            onClick = { onSelectWindow(win) }
-                        )
-                    }
-                }
-            } else {
-                OutlinedTextField(
-                    value = appQuery,
-                    onValueChange = { appQuery = it },
-                    placeholder = { Text("Search Mac apps to open", color = DeckColors.InkMuted, fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            when (tab) {
+                0 -> DrawerWindowsList(
+                    activeWindowId = activeWindowId,
+                    windows = windows,
+                    onSelectFullDisplay = onSelectFullDisplay,
+                    onSelectWindow = onSelectWindow
                 )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(bottom = 4.dp)
-                ) {
-                    items(items = filteredApps, key = { it.bundleId }) { app ->
-                        WindowOptionRow(
-                            title = app.name,
-                            subtitle = if (app.isRunning) "Running · tap to focus & stream" else "Closed · tap to launch & stream",
-                            selected = app.isFrontmost,
-                            onClick = { onLaunchApp(app) }
-                        )
-                    }
-                }
+                1 -> DrawerBrowserTabsPanel(
+                    browserName = browserName,
+                    tabs = browserTabs,
+                    onSelectBrowser = onSelectBrowser,
+                    onFocusTab = onFocusTab,
+                    onReloadTab = onReloadTab,
+                    onCloseTab = onCloseTab,
+                    onOpenNewTab = onOpenNewTab
+                )
+                else -> DrawerAppsList(
+                    apps = apps,
+                    onLaunchApp = onLaunchApp
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun DrawerWindowsList(
+    activeWindowId: Long?,
+    windows: List<MacWindowItem>,
+    onSelectFullDisplay: () -> Unit,
+    onSelectWindow: (MacWindowItem) -> Unit
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(bottom = 4.dp)
+    ) {
+        item(key = "full_display") {
+            WindowOptionRow(
+                title = "Full Mac Display",
+                subtitle = "Entire desktop screen",
+                selected = activeWindowId == null,
+                onClick = onSelectFullDisplay
+            )
+        }
+        items(items = windows, key = { it.windowId }) { win ->
+            WindowOptionRow(
+                title = win.appName,
+                subtitle = "${win.title} · ${win.width}×${win.height}",
+                selected = activeWindowId == win.windowId,
+                onClick = { onSelectWindow(win) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerBrowserTabsPanel(
+    browserName: String,
+    tabs: List<BrowserTabItem>,
+    onSelectBrowser: (String) -> Unit,
+    onFocusTab: (BrowserTabItem) -> Unit,
+    onReloadTab: (BrowserTabItem) -> Unit,
+    onCloseTab: (BrowserTabItem) -> Unit,
+    onOpenNewTab: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var newUrl by remember { mutableStateOf("") }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HudControl(
+            label = "Brave",
+            active = browserName.contains("Brave", ignoreCase = true),
+            onClick = { onSelectBrowser("Brave Browser") }
+        )
+        HudControl(
+            label = "Chrome",
+            active = browserName.contains("Chrome", ignoreCase = true),
+            onClick = { onSelectBrowser("Google Chrome") }
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(DeckColors.SurfaceRecessed)
+                .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (newUrl.isEmpty()) {
+                Text(
+                    text = "Open URL or search in $browserName",
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = newUrl,
+                onValueChange = { newUrl = it },
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp
+                ),
+                cursorBrush = SolidColor(DeckColors.Ember),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        if (newUrl.isNotBlank()) {
+                            onOpenNewTab(newUrl.trim())
+                            newUrl = ""
+                        }
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        HudControl(
+            label = "Open",
+            active = newUrl.isNotBlank(),
+            onClick = {
+                onOpenNewTab(newUrl.trim())
+                newUrl = ""
+            }
+        )
+    }
+
+    if (tabs.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "No open tabs in $browserName",
+                color = DeckColors.InkMuted,
+                fontFamily = DeckFonts.Interface,
+                fontSize = 12.sp
+            )
+        }
+    } else {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            contentPadding = PaddingValues(bottom = 4.dp)
+        ) {
+            items(
+                items = tabs,
+                key = { "${it.windowIndex}:${it.tabIndex}:${it.url}" }
+            ) { item ->
+                DrawerBrowserTabRow(
+                    tab = item,
+                    onFocus = { onFocusTab(item) },
+                    onReload = { onReloadTab(item) },
+                    onOpenOnPhone = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(item.url))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        }
+                    },
+                    onClose = { onCloseTab(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerBrowserTabRow(
+    tab: BrowserTabItem,
+    onFocus: () -> Unit,
+    onReload: () -> Unit,
+    onOpenOnPhone: () -> Unit,
+    onClose: () -> Unit
+) {
+    val host = remember(tab.url) {
+        runCatching { Uri.parse(tab.url).host }.getOrNull()?.removePrefix("www.") ?: tab.url
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (tab.isActive) DeckColors.SurfaceRaised else DeckColors.SurfaceRecessed)
+            .border(1.dp, if (tab.isActive) DeckColors.Ember else DeckColors.Hairline, shape)
+            .clickable(onClick = onFocus)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = tab.title.ifBlank { host },
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = if (tab.isActive) FontWeight.Medium else FontWeight.Normal,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${tab.tabIndex} · $host",
+                color = DeckColors.InkMuted,
+                fontFamily = DeckFonts.Mono,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onReload, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Rounded.Refresh, contentDescription = "Reload tab", tint = DeckColors.InkSecondary, modifier = Modifier.size(15.dp))
+        }
+        IconButton(onClick = onOpenOnPhone, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Rounded.OpenInBrowser, contentDescription = "Open on phone", tint = DeckColors.InkSecondary, modifier = Modifier.size(15.dp))
+        }
+        IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close tab", tint = DeckColors.InkSecondary, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+@Composable
+private fun DrawerAppsList(
+    apps: List<MacAppItem>,
+    onLaunchApp: (MacAppItem) -> Unit
+) {
+    var appQuery by remember { mutableStateOf("") }
+    val filteredApps = remember(apps, appQuery) {
+        if (appQuery.isBlank()) apps else apps.filter { it.name.contains(appQuery, ignoreCase = true) }
+    }
+    OutlinedTextField(
+        value = appQuery,
+        onValueChange = { appQuery = it },
+        placeholder = { Text("Search Mac apps to open", color = DeckColors.InkMuted, fontSize = 12.sp) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(bottom = 4.dp)
+    ) {
+        items(items = filteredApps, key = { it.bundleId }) { app ->
+            WindowOptionRow(
+                title = app.name,
+                subtitle = if (app.isRunning) "Running · tap to focus & stream" else "Closed · tap to launch & stream",
+                selected = app.isFrontmost,
+                onClick = { onLaunchApp(app) }
+            )
         }
     }
 }

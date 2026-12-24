@@ -61,7 +61,6 @@ import com.phonedeck.app.data.transport.ScreenVideoFrame
 import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
-import com.phonedeck.app.ui.components.BrowserTabsView
 import com.phonedeck.app.ui.components.BtopTelemetryCockpit
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppsView
@@ -118,10 +117,9 @@ fun DeckRoute(
         },
         onOpenPairing = { showPairingDialog = true },
         onSelectBrowser = { browser -> transport.queryBrowserTabs(browser) },
-        onRefreshTabs = { transport.queryBrowserTabs(session.browserName) },
         onFocusTab = { tab ->
             haptics.keyPress()
-            transport.sendBrowserTabOp("focus", tab.windowIndex, tab.tabIndex)
+            transport.focusBrowserTabInScreen(tab)
         },
         onReloadTab = { tab ->
             haptics.keyPress()
@@ -131,13 +129,9 @@ fun DeckRoute(
             haptics.portKilled()
             transport.sendBrowserTabOp("close", tab.windowIndex, tab.tabIndex)
         },
-        onUpdateTabUrl = { tab, newUrl ->
-            haptics.keyPress()
-            transport.sendBrowserTabOp("update_url", tab.windowIndex, tab.tabIndex, url = newUrl)
-        },
         onOpenNewTab = { url ->
             haptics.keyPress()
-            transport.sendBrowserTabOp("new_tab", url = url)
+            transport.openBrowserTabInScreen(url)
         },
         onRetryStream = { transport.startScreenStream() },
         onToggleFps = {
@@ -148,6 +142,7 @@ fun DeckRoute(
         onRefreshWindows = {
             transport.queryMacWindows()
             transport.queryMacApps()
+            transport.queryBrowserTabs(session.browserName)
         },
         onSelectWindow = { windowId ->
             haptics.keyPress()
@@ -214,11 +209,9 @@ fun DeckScreen(
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit,
     onSelectBrowser: (String) -> Unit,
-    onRefreshTabs: () -> Unit,
     onFocusTab: (BrowserTabItem) -> Unit,
     onReloadTab: (BrowserTabItem) -> Unit,
     onCloseTab: (BrowserTabItem) -> Unit,
-    onUpdateTabUrl: (BrowserTabItem, String) -> Unit,
     onOpenNewTab: (String) -> Unit,
     onRetryStream: () -> Unit,
     onToggleFps: () -> Unit,
@@ -251,6 +244,13 @@ fun DeckScreen(
                 textInputFocus = session.textInputFocus,
                 macWindows = session.macWindows,
                 macApps = session.macApps,
+                browserName = session.browserName,
+                browserTabs = session.browserTabs,
+                onSelectBrowser = onSelectBrowser,
+                onFocusTab = onFocusTab,
+                onReloadTab = onReloadTab,
+                onCloseTab = onCloseTab,
+                onOpenNewTab = onOpenNewTab,
                 onRetryStream = onRetryStream,
                 onToggleFps = onToggleFps,
                 onSwitchDisplay = onSwitchDisplay,
@@ -292,13 +292,6 @@ fun DeckScreen(
                         columns = 4,
                         onKeyPressDown = onKeyPressDown,
                         onInvokeAction = onInvokeAction,
-                        onSelectBrowser = onSelectBrowser,
-                        onRefreshTabs = onRefreshTabs,
-                        onFocusTab = onFocusTab,
-                        onReloadTab = onReloadTab,
-                        onCloseTab = onCloseTab,
-                        onUpdateTabUrl = onUpdateTabUrl,
-                        onOpenNewTab = onOpenNewTab,
                         onRefreshApps = onRefreshApps,
                         onLaunchApp = onLaunchApp,
                         modifier = Modifier
@@ -363,13 +356,6 @@ private fun WorkspaceRightPane(
     columns: Int,
     onKeyPressDown: () -> Unit,
     onInvokeAction: (DeckAction) -> Unit,
-    onSelectBrowser: (String) -> Unit,
-    onRefreshTabs: () -> Unit,
-    onFocusTab: (BrowserTabItem) -> Unit,
-    onReloadTab: (BrowserTabItem) -> Unit,
-    onCloseTab: (BrowserTabItem) -> Unit,
-    onUpdateTabUrl: (BrowserTabItem, String) -> Unit,
-    onOpenNewTab: (String) -> Unit,
     onRefreshApps: () -> Unit,
     onLaunchApp: (MacAppItem) -> Unit,
     modifier: Modifier = Modifier
@@ -381,19 +367,6 @@ private fun WorkspaceRightPane(
             feedbackMap = session.actionFeedback,
             onKeyPressDown = onKeyPressDown,
             onInvokeAction = onInvokeAction,
-            modifier = modifier
-        )
-
-        DeckWorkspaceMode.TABS -> BrowserTabsView(
-            browserName = session.browserName,
-            tabs = session.browserTabs,
-            onSelectBrowser = onSelectBrowser,
-            onRefresh = onRefreshTabs,
-            onFocusTab = onFocusTab,
-            onReloadTab = onReloadTab,
-            onCloseTab = onCloseTab,
-            onUpdateTabUrl = onUpdateTabUrl,
-            onOpenNewTab = onOpenNewTab,
             modifier = modifier
         )
 
@@ -474,7 +447,6 @@ private fun HeaderNavTabs(
     onSelectMode: (DeckWorkspaceMode) -> Unit
 ) {
     QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK) { onSelectMode(DeckWorkspaceMode.DECK) }
-    QuietNavTab("Tabs", activeMode == DeckWorkspaceMode.TABS) { onSelectMode(DeckWorkspaceMode.TABS) }
     QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN) { onSelectMode(DeckWorkspaceMode.SCREEN) }
     QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS) { onSelectMode(DeckWorkspaceMode.APPS) }
 }
@@ -632,11 +604,9 @@ fun DeckScreenLandscapePreview() {
             onSelectMode = {},
             onOpenPairing = {},
             onSelectBrowser = {},
-            onRefreshTabs = {},
             onFocusTab = {},
             onReloadTab = {},
             onCloseTab = {},
-            onUpdateTabUrl = { _, _ -> },
             onOpenNewTab = {},
             onRetryStream = {},
             onToggleFps = {},
