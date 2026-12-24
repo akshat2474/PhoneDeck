@@ -197,6 +197,7 @@ class DeckTransportManager(context: Context) {
     private var socket: WebSocket? = null
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
+    private var pendingLaunchFocusJob: Job? = null
     private var pendingSharedUrl: String? = null
     private var reconnectAttempt = 0
     private var targetHost: String = tokenStore.lastHost
@@ -423,7 +424,20 @@ class DeckTransportManager(context: Context) {
     }
 
     fun selectStreamWindow(windowId: Long?) {
+        pendingLaunchFocusJob?.cancel()
         activeWindowId = windowId
+        // Optimistically update the side-rail window label immediately on tap.
+        val winTitle = windowId?.let { id ->
+            _deckState.value.macWindows.firstOrNull { it.windowId == id }?.title
+        }
+        _deckState.update { state ->
+            state.copy(
+                screenStatus = state.screenStatus.copy(
+                    windowId = windowId,
+                    windowTitle = winTitle
+                )
+            )
+        }
         startScreenStream(windowId = windowId)
     }
 
@@ -433,16 +447,33 @@ class DeckTransportManager(context: Context) {
     }
 
     fun launchAppAndFocusWindow(app: MacAppItem) {
+        pendingLaunchFocusJob?.cancel()
+        applyOptimisticAppFocus(bundleId = app.bundleId, name = app.name)
+
+        // Fast path (0ms): if the app already has an on-screen window, hot-swap directly to it
+        // (ScreenStreamer also activates the owning app on macOS in the same single command).
+        val existingWin = _deckState.value.macWindows.firstOrNull {
+            it.bundleId.equals(app.bundleId, ignoreCase = true)
+        }
+        if (existingWin != null) {
+            selectStreamWindow(existingWin.windowId)
+            return
+        }
+
+        // Cold-launch path: launch app on Mac and poll rapidly until its first window appears.
         launchMacApp(bundleId = app.bundleId, name = app.name)
-        scope.launch {
-            delay(650)
-            queryMacWindows()
-            delay(300)
-            val matched = _deckState.value.macWindows.firstOrNull {
-                it.bundleId.equals(app.bundleId, ignoreCase = true)
-            }
-            if (matched != null) {
-                selectStreamWindow(matched.windowId)
+        pendingLaunchFocusJob = scope.launch {
+            repeat(15) { attempt ->
+                delay(if (attempt == 0) 100L else 120L)
+                queryMacWindows()
+                delay(40L)
+                val matched = _deckState.value.macWindows.firstOrNull {
+                    it.bundleId.equals(app.bundleId, ignoreCase = true)
+                }
+                if (matched != null) {
+                    selectStreamWindow(matched.windowId)
+                    return@launch
+                }
             }
         }
     }
@@ -478,6 +509,15 @@ class DeckTransportManager(context: Context) {
     }
 
     fun launchMacApp(bundleId: String?, name: String? = null, url: String? = null) {
+        if (!bundleId.isNullOrBlank()) {
+            applyOptimisticAppFocus(bundleId = bundleId, name = name)
+            if (_deckState.value.workspaceMode != DeckWorkspaceMode.SCREEN && activeWindowId != null) {
+                val matchingWin = _deckState.value.macWindows.firstOrNull {
+                    it.bundleId.equals(bundleId, ignoreCase = true)
+                }
+                activeWindowId = matchingWin?.windowId
+            }
+        }
         val req = LaunchAppPayload(
             requestId = UUID.randomUUID().toString(),
             bundleId = bundleId,
@@ -485,6 +525,27 @@ class DeckTransportManager(context: Context) {
             url = url
         )
         socket?.send(ProtocolCodec.encode("launch_app", req))
+    }
+
+    private fun applyOptimisticAppFocus(bundleId: String, name: String?) {
+        _deckState.update { state ->
+            val matchedProfile = state.availableProfiles.firstOrNull { profile ->
+                profile.bundleIds.any { it.equals(bundleId, ignoreCase = true) }
+            } ?: state.availableProfiles.firstOrNull { it.id == "global" } ?: state.activeProfile
+            val updatedApps = state.macApps.map { item ->
+                val isTarget = item.bundleId.equals(bundleId, ignoreCase = true)
+                item.copy(
+                    isFrontmost = isTarget,
+                    isRunning = item.isRunning || isTarget
+                )
+            }
+            state.copy(
+                activeBundleId = bundleId,
+                activeAppName = name?.takeIf { it.isNotBlank() } ?: state.activeAppName,
+                activeProfile = matchedProfile,
+                macApps = updatedApps
+            )
+        }
     }
 
     fun queryListeningPorts() {
@@ -559,10 +620,11 @@ class DeckTransportManager(context: Context) {
         when (mode) {
             DeckWorkspaceMode.APPS -> queryMacApps()
             DeckWorkspaceMode.SCREEN -> {
+                // Start video stream FIRST so metadata queries never head-of-line delay the first frame.
+                startScreenStream()
                 queryMacWindows()
                 queryMacApps()
                 queryBrowserTabs()
-                startScreenStream()
             }
             DeckWorkspaceMode.DECK -> Unit
         }

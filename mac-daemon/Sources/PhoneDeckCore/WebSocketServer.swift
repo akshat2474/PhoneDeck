@@ -427,10 +427,17 @@ public actor WebSocketServer {
 
     private func handleQueryBrowserTabs(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<QueryBrowserTabsPayload>.self, from: data) else { return }
+        let sessionId = session.id
+        let requestId = env.payload.requestId
+        let browser = env.payload.browser
         let frontBundle = await delegate?.currentFrontBundleId() ?? ""
-        let (browser, tabs) = await BrowserBridge.listTabs(browser: env.payload.browser, frontBundleId: frontBundle)
-        let payload = BrowserTabsPayload(requestId: env.payload.requestId, browser: browser, tabs: tabs)
-        send(WireEnvelope(type: .browserTabs, payload: payload), to: session)
+        Task { [weak self] in
+            let (resolvedBrowser, tabs) = await BrowserBridge.listTabs(browser: browser, frontBundleId: frontBundle)
+            await self?.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(type: .browserTabs, payload: BrowserTabsPayload(requestId: requestId, browser: resolvedBrowser, tabs: tabs))
+            )
+        }
     }
 
     private func handleBrowserTabOp(_ data: Data, from session: ClientSession) async {
@@ -480,8 +487,16 @@ public actor WebSocketServer {
 
     private func handleQueryWindows(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<QueryWindowsPayload>.self, from: data) else { return }
-        let windows = await screenStreamer.listShareableWindows()
-        send(WireEnvelope(type: .windowList, payload: WindowListPayload(requestId: env.payload.requestId, windows: windows)), to: session)
+        let sessionId = session.id
+        let requestId = env.payload.requestId
+        let streamer = screenStreamer
+        Task { [weak self] in
+            let windows = await streamer.listShareableWindows()
+            await self?.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(type: .windowList, payload: WindowListPayload(requestId: requestId, windows: windows))
+            )
+        }
     }
 
     private func handleRemoteInput(_ data: Data, from session: ClientSession) async {
@@ -503,18 +518,27 @@ public actor WebSocketServer {
 
     private func handleQueryApps(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<QueryAppsPayload>.self, from: data) else { return }
-        let apps = await AppLauncherBridge.listApps()
-        send(WireEnvelope(type: .appList, payload: AppListPayload(requestId: env.payload.requestId, apps: apps)), to: session)
+        let sessionId = session.id
+        let requestId = env.payload.requestId
+        Task { [weak self] in
+            let apps = await AppLauncherBridge.listApps()
+            await self?.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(type: .appList, payload: AppListPayload(requestId: requestId, apps: apps))
+            )
+        }
     }
 
     private func handleLaunchApp(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<LaunchAppPayload>.self, from: data) else { return }
+        let sessionId = session.id
+        let requestId = env.payload.requestId
         let res = await AppLauncherBridge.launch(env.payload)
         send(
             WireEnvelope(
                 type: .actionResult,
                 payload: ActionResultPayload(
-                    requestId: env.payload.requestId,
+                    requestId: requestId,
                     actionId: "mac.launch_app",
                     ok: res.ok,
                     message: res.message,
@@ -523,8 +547,18 @@ public actor WebSocketServer {
             ),
             to: session
         )
-        let apps = await AppLauncherBridge.listApps()
-        send(WireEnvelope(type: .appList, payload: AppListPayload(requestId: env.payload.requestId, apps: apps)), to: session)
+        Task { [weak self] in
+            let apps = await AppLauncherBridge.listApps()
+            await self?.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(type: .appList, payload: AppListPayload(requestId: requestId, apps: apps))
+            )
+        }
+    }
+
+    private func sendToSession<T: Codable & Sendable>(_ sessionId: UUID, envelope: WireEnvelope<T>) {
+        guard let session = sessions[sessionId], session.authenticated else { return }
+        send(envelope, to: session)
     }
 
     private func removeSession(id: UUID) async {

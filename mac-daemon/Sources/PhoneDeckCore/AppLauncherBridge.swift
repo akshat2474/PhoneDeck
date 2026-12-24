@@ -1,8 +1,14 @@
 import AppKit
 import Foundation
 
-/// Lists installed macOS apps and launches/focuses them (or shared URLs) directly from the phone.
+/// Lists installed macOS apps (with mtime-cached /Applications discovery) and launches/focuses them
+/// reliably on macOS 14+ directly from the phone.
 public enum AppLauncherBridge {
+    private struct CachedAppMeta {
+        let name: String
+        let bundleId: String
+    }
+
     private static let pinnedBundleIds: [String] = [
         "com.brave.Browser",
         "com.google.Chrome",
@@ -17,42 +23,45 @@ public enum AppLauncherBridge {
     ]
 
     @MainActor
+    private static var cachedAppsDirMtime: Date?
+    @MainActor
+    private static var cachedCatalog: [CachedAppMeta] = []
+
+    @MainActor
     public static func listApps() -> [MacAppItem] {
         let workspace = NSWorkspace.shared
         let runningApps = workspace.runningApplications
         let runningIds = Set(runningApps.compactMap(\.bundleIdentifier))
         let frontId = workspace.frontmostApplication?.bundleIdentifier ?? ""
 
-        var seen = Set<String>()
-        var items: [MacAppItem] = []
-
-        for bundleId in pinnedBundleIds {
-            if let url = workspace.urlForApplication(withBundleIdentifier: bundleId) {
-                let name = displayName(for: url, fallback: bundleId)
-                seen.insert(bundleId)
-                items.append(MacAppItem(
-                    name: name,
-                    bundleId: bundleId,
-                    isRunning: runningIds.contains(bundleId),
-                    isFrontmost: frontId == bundleId
-                ))
-            }
+        let catalog = loadOrRefreshCatalog(workspace: workspace)
+        return catalog.map { meta in
+            MacAppItem(
+                name: meta.name,
+                bundleId: meta.bundleId,
+                isRunning: runningIds.contains(meta.bundleId),
+                isFrontmost: frontId == meta.bundleId
+            )
         }
+    }
 
-        for appURL in discoverApplicationsFolderApps() {
-            guard let bundle = Bundle(url: appURL),
-                  let bundleId = bundle.bundleIdentifier,
-                  !seen.contains(bundleId) else { continue }
-            seen.insert(bundleId)
-            items.append(MacAppItem(
-                name: displayName(for: appURL, fallback: bundleId),
-                bundleId: bundleId,
-                isRunning: runningIds.contains(bundleId),
-                isFrontmost: frontId == bundleId
-            ))
+    @MainActor
+    public static func activateApp(bundleId: String?, processId: pid_t? = nil) {
+        let workspace = NSWorkspace.shared
+        if let bundleId, !bundleId.isEmpty,
+           let appURL = workspace.urlForApplication(withBundleIdentifier: bundleId) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            workspace.openApplication(at: appURL, configuration: config)
         }
-
-        return items
+        if let pid = processId, let running = NSRunningApplication(processIdentifier: pid) {
+            running.unhide()
+            running.activate()
+        } else if let bundleId, !bundleId.isEmpty,
+                  let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first {
+            running.unhide()
+            running.activate()
+        }
     }
 
     @MainActor
@@ -70,22 +79,62 @@ public enum AppLauncherBridge {
             return (false, "Missing app bundleId")
         }
 
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first {
+        let workspace = NSWorkspace.shared
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first
+
+        if let appURL = workspace.urlForApplication(withBundleIdentifier: bundleId) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            workspace.openApplication(at: appURL, configuration: config)
+            if let running {
+                running.unhide()
+                running.activate()
+                let title = running.localizedName ?? payload.name ?? displayName(for: appURL, fallback: bundleId)
+                return (true, "Focused \(title) on Mac")
+            }
+            let title = displayName(for: appURL, fallback: payload.name ?? bundleId)
+            return (true, "Opened \(title) on Mac")
+        }
+
+        if let running {
             running.unhide()
-            running.activate(options: [.activateAllWindows])
+            running.activate()
             let title = running.localizedName ?? payload.name ?? bundleId
             return (true, "Focused \(title) on Mac")
         }
 
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else {
-            return (false, "App not installed on Mac: \(bundleId)")
+        return (false, "App not installed on Mac: \(bundleId)")
+    }
+
+    @MainActor
+    private static func loadOrRefreshCatalog(workspace: NSWorkspace) -> [CachedAppMeta] {
+        let appDir = URL(fileURLWithPath: "/Applications")
+        let currentMtime = (try? FileManager.default.attributesOfItem(atPath: appDir.path)[.modificationDate]) as? Date
+        if !cachedCatalog.isEmpty, currentMtime == cachedAppsDirMtime {
+            return cachedCatalog
         }
 
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
-        let title = displayName(for: appURL, fallback: payload.name ?? bundleId)
-        return (true, "Opened \(title) on Mac")
+        var seen = Set<String>()
+        var result: [CachedAppMeta] = []
+
+        for bundleId in pinnedBundleIds {
+            if let url = workspace.urlForApplication(withBundleIdentifier: bundleId) {
+                seen.insert(bundleId)
+                result.append(CachedAppMeta(name: displayName(for: url, fallback: bundleId), bundleId: bundleId))
+            }
+        }
+
+        for appURL in discoverApplicationsFolderApps() {
+            guard let bundle = Bundle(url: appURL),
+                  let bundleId = bundle.bundleIdentifier,
+                  !seen.contains(bundleId) else { continue }
+            seen.insert(bundleId)
+            result.append(CachedAppMeta(name: displayName(for: appURL, fallback: bundleId), bundleId: bundleId))
+        }
+
+        cachedAppsDirMtime = currentMtime
+        cachedCatalog = result
+        return result
     }
 
     @MainActor

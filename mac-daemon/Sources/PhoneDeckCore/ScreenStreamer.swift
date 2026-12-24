@@ -247,8 +247,8 @@ private final class StreamOutputRelay: NSObject, SCStreamOutput, @unchecked Send
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let quality: CGFloat
-    private let h264Encoder: H264VideoEncoder?
     private let lock = NSLock()
+    private var h264Encoder: H264VideoEncoder?
     private var isEncodingJpeg = false
     private let onEncodedFrame: @Sendable (Data) -> Void
 
@@ -263,11 +263,22 @@ private final class StreamOutputRelay: NSObject, SCStreamOutput, @unchecked Send
     }
 
     func requestKeyframe() {
-        h264Encoder?.requestKeyframe()
+        lock.lock()
+        let enc = h264Encoder
+        lock.unlock()
+        enc?.requestKeyframe()
+    }
+
+    func replaceEncoder(_ newEncoder: H264VideoEncoder?) {
+        lock.lock()
+        let old = h264Encoder
+        h264Encoder = newEncoder
+        lock.unlock()
+        old?.invalidate()
     }
 
     func stopEncoder() {
-        h264Encoder?.invalidate()
+        replaceEncoder(nil)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -275,7 +286,11 @@ private final class StreamOutputRelay: NSObject, SCStreamOutput, @unchecked Send
               CMSampleBufferIsValid(sampleBuffer),
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
 
-        if let encoder = h264Encoder {
+        lock.lock()
+        let encoder = h264Encoder
+        lock.unlock()
+
+        if let encoder {
             let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
             encoder.encode(pixelBuffer: pixelBuffer, pts: pts)
             return
@@ -377,12 +392,11 @@ public actor ScreenStreamer {
         config: ScreenStreamStartPayload,
         onFrame: @escaping @Sendable (Data) -> Void
     ) async -> ScreenStreamStatusPayload {
-        await stop()
-
         do {
             let shareable = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let displays = shareable.displays
             guard !displays.isEmpty else {
+                await stop()
                 return ScreenStreamStatusPayload(streaming: false, width: 0, height: 0, fps: 0, error: "No Mac display found")
             }
 
@@ -399,13 +413,10 @@ public actor ScreenStreamer {
 
             if let reqWinId = config.windowId,
                let targetWin = shareable.windows.first(where: { $0.windowID == reqWinId }) {
-                if let ownerPid = targetWin.owningApplication?.processID {
-                    await MainActor.run {
-                        if let app = NSRunningApplication(processIdentifier: ownerPid) {
-                            app.unhide()
-                            app.activate(options: [.activateAllWindows])
-                        }
-                    }
+                let ownerBundle = targetWin.owningApplication?.bundleIdentifier
+                let ownerPid = targetWin.owningApplication?.processID
+                await MainActor.run {
+                    AppLauncherBridge.activateApp(bundleId: ownerBundle, processId: ownerPid)
                 }
                 filter = SCContentFilter(desktopIndependentWindow: targetWin)
                 sourceWidth = max(200.0, Double(targetWin.frame.width))
@@ -430,11 +441,6 @@ public actor ScreenStreamer {
             let aspect = sourceHeight / sourceWidth
             let targetHeight = max(360, Int((Double(targetWidth) * aspect).rounded()) & ~1)
 
-            let encoder = wantH264
-                ? H264VideoEncoder(width: targetWidth, height: targetHeight, fps: targetFps, onEncodedFrame: onFrame)
-                : nil
-            let effectiveCodec = encoder != nil ? "h264" : "jpeg"
-
             let streamConfig = SCStreamConfiguration()
             streamConfig.width = targetWidth
             streamConfig.height = targetHeight
@@ -444,6 +450,44 @@ public actor ScreenStreamer {
             streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(captureTimescale))
             streamConfig.queueDepth = 6
             streamConfig.showsCursor = true
+            streamConfig.pixelFormat = wantH264
+                ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                : kCVPixelFormatType_32BGRA
+
+            // Fast in-place hot-swap on an already-running SCStream (avoids stopCapture/startCapture teardown!).
+            if let existingStream = stream, let existingRelay = outputRelay,
+               wantH264, activeState.codec == "h264" {
+                let needsNewEncoder = activeState.width != targetWidth
+                    || activeState.height != targetHeight
+                    || activeState.fps != targetFps
+                if needsNewEncoder {
+                    let freshEncoder = H264VideoEncoder(width: targetWidth, height: targetHeight, fps: targetFps, onEncodedFrame: onFrame)
+                    existingRelay.replaceEncoder(freshEncoder)
+                    try await existingStream.updateConfiguration(streamConfig)
+                }
+                try await existingStream.updateContentFilter(filter)
+                existingRelay.requestKeyframe()
+
+                self.activeState = (targetWidth, targetHeight, targetFps, safeDisplayIdx, displays.count, activeWindowId, activeWindowTitle, "h264")
+                return ScreenStreamStatusPayload(
+                    streaming: true,
+                    width: targetWidth,
+                    height: targetHeight,
+                    fps: targetFps,
+                    displayIndex: safeDisplayIdx,
+                    displayCount: displays.count,
+                    windowId: activeWindowId,
+                    windowTitle: activeWindowTitle,
+                    codec: "h264"
+                )
+            }
+
+            await stop()
+
+            let encoder = wantH264
+                ? H264VideoEncoder(width: targetWidth, height: targetHeight, fps: targetFps, onEncodedFrame: onFrame)
+                : nil
+            let effectiveCodec = encoder != nil ? "h264" : "jpeg"
             streamConfig.pixelFormat = encoder != nil
                 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
                 : kCVPixelFormatType_32BGRA
@@ -468,6 +512,7 @@ public actor ScreenStreamer {
                 codec: effectiveCodec
             )
         } catch {
+            await stop()
             RemoteInputInjector.setActiveDisplay(CGMainDisplayID())
             CGRequestScreenCaptureAccess()
             return ScreenStreamStatusPayload(
