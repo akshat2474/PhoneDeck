@@ -520,6 +520,7 @@ public struct MacWindowItem: Codable, Sendable, Equatable, Identifiable {
     public let width: Int
     public let height: Int
     public let isFrontmost: Bool
+    public let iconBase64: String?
 
     public init(
         windowId: UInt32,
@@ -528,7 +529,8 @@ public struct MacWindowItem: Codable, Sendable, Equatable, Identifiable {
         title: String,
         width: Int,
         height: Int,
-        isFrontmost: Bool
+        isFrontmost: Bool,
+        iconBase64: String? = nil
     ) {
         self.windowId = windowId
         self.appName = appName
@@ -537,6 +539,7 @@ public struct MacWindowItem: Codable, Sendable, Equatable, Identifiable {
         self.width = width
         self.height = height
         self.isFrontmost = isFrontmost
+        self.iconBase64 = iconBase64
     }
 }
 
@@ -609,12 +612,20 @@ public struct MacAppItem: Codable, Sendable, Equatable, Identifiable {
     public let bundleId: String
     public let isRunning: Bool
     public let isFrontmost: Bool
+    public let iconBase64: String?
 
-    public init(name: String, bundleId: String, isRunning: Bool, isFrontmost: Bool) {
+    public init(
+        name: String,
+        bundleId: String,
+        isRunning: Bool,
+        isFrontmost: Bool,
+        iconBase64: String? = nil
+    ) {
         self.name = name
         self.bundleId = bundleId
         self.isRunning = isRunning
         self.isFrontmost = isFrontmost
+        self.iconBase64 = iconBase64
     }
 }
 

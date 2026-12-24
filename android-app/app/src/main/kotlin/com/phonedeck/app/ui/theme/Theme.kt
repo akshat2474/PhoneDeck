@@ -14,48 +14,51 @@ import androidx.compose.ui.unit.sp
 import com.phonedeck.app.R
 
 /**
- * Atmospheric Craft × Unslop design tokens:
- * Warm obsidian neutrals, cream ink, 8% hairlines, and one surgical ember accent.
+ * Nothing / Dot-Matrix Hardware Console tokens:
+ * Pure OLED black canvas, stark cold-white monochrome surfaces, exposed structural grid hairlines,
+ * and one surgical Nothing Red (#D71921) hardware accent.
  */
 object DeckColors {
-    val Canvas = Color(0xFF0A0A0B)
-    val SurfaceRecessed = Color(0xFF0E0E10)
-    val Surface = Color(0xFF131316)
-    val SurfaceRaised = Color(0xFF1B1B1F)
-    val SurfacePressed = Color(0xFF0F0F12)
+    val Canvas = Color(0xFF000000)          // true OLED pitch black
+    val SurfaceRecessed = Color(0xFF08080A) // recessed hardware well
+    val Surface = Color(0xFF101013)         // matte dark module body
+    val SurfaceRaised = Color(0xFF19191E)   // elevated / hovered state
+    val SurfacePressed = Color(0xFF0A0A0C)  // depressed socket
+    val SurfaceInverted = Color(0xFFF4F4F6) // stark white hardware inversion
 
-    val Hairline = Color(0x14EFE9DE)       // 8% warm cream
-    val HairlineStrong = Color(0x29EFE9DE) // 16% warm cream
-    val MachinedEdge = Color(0x14FFFFFF)   // subtle 1px top bezel catchlight
+    val Hairline = Color(0xFF232329)        // honest exposed structural grid
+    val HairlineStrong = Color(0xFF3F3F48)  // active module framing
+    val MachinedEdge = Color(0x18FFFFFF)    // subtle 1px top bezel edge
+    val DotDim = Color(0xFF1D1D22)          // unlit dot-matrix LED cell
+    val DotMid = Color(0xFF33333B)          // mid dot-matrix structural cell
 
-    val InkPrimary = Color(0xFFEFE9DE)     // warm cream ink
-    val InkSecondary = Color(0xFF9F9990)   // secondary warm neutral
-    val InkMuted = Color(0xFF6F6A63)       // quiet metadata & icons
+    val InkPrimary = Color(0xFFF4F4F6)      // crisp neutral cold white
+    val InkSecondary = Color(0xFF9C9CA6)    // instrument technical grey
+    val InkMuted = Color(0xFF5D5D66)        // index codes & muted meta
 
-    val Ember = Color(0xFFFF5A1F)          // single surgical hardware accent
-    val SemanticPositive = Color(0xFF4CC38A)
-    val SemanticNegative = Color(0xFFE5484D)
-    val SemanticCaution = Color(0xFFD99B3C)
+    val SignalRed = Color(0xFFD71921)       // Nothing Red surgical accent
+    val Ember = SignalRed                   // unified single accent across all views
+    val SemanticPositive = Color(0xFF2DD483)
+    val SemanticNegative = Color(0xFFD71921)
+    val SemanticCaution = Color(0xFFE5A024)
 }
 
 object DeckMotion {
-    val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    const val FastMs = 140
-    const val StandardMs = 220
-    const val EnterMs = 320
+    val EaseOut = CubicBezierEasing(0.20f, 1f, 0.34f, 1f)
+    const val FastMs = 110
+    const val StandardMs = 190
+    const val EnterMs = 280
 }
 
 object DeckFonts {
-    val Editorial = FontFamily(
-        Font(R.font.newsreader_regular, FontWeight.Normal),
-        Font(R.font.newsreader_medium, FontWeight.Medium)
-    )
-
     val Interface = FontFamily(
         Font(R.font.instrument_sans_regular, FontWeight.Normal),
         Font(R.font.instrument_sans_medium, FontWeight.Medium),
         Font(R.font.instrument_sans_semibold, FontWeight.SemiBold)
     )
+
+    // No serif anywhere — headlines use crisp geometric grotesk to match industrial hardware.
+    val Editorial = Interface
 
     val Mono = FontFamily(
         Font(R.font.jetbrains_mono_regular, FontWeight.Normal),
@@ -66,8 +69,8 @@ object DeckFonts {
 private val DeckColorScheme = darkColorScheme(
     primary = DeckColors.InkPrimary,
     onPrimary = DeckColors.Canvas,
-    secondary = DeckColors.Ember,
-    onSecondary = DeckColors.Canvas,
+    secondary = DeckColors.SignalRed,
+    onSecondary = DeckColors.InkPrimary,
     tertiary = DeckColors.SemanticPositive,
     background = DeckColors.Canvas,
     onBackground = DeckColors.InkPrimary,
@@ -76,16 +79,16 @@ private val DeckColorScheme = darkColorScheme(
     surfaceVariant = DeckColors.SurfaceRaised,
     onSurfaceVariant = DeckColors.InkSecondary,
     outline = DeckColors.HairlineStrong,
-    error = DeckColors.SemanticNegative
+    error = DeckColors.SignalRed
 )
 
 private val DeckTypography = Typography(
     headlineSmall = TextStyle(
-        fontFamily = DeckFonts.Editorial,
-        fontWeight = FontWeight.Medium,
-        fontSize = 22.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.4).sp
+        fontFamily = DeckFonts.Interface,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.3).sp
     ),
     titleMedium = TextStyle(
         fontFamily = DeckFonts.Interface,

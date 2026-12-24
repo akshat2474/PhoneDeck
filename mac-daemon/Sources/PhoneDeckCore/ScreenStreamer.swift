@@ -361,14 +361,26 @@ public actor ScreenStreamer {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         }
         let ownBundle = Bundle.main.bundleIdentifier ?? "com.phonedeck.daemon"
+        let visibleWindows = shareable.windows.filter { win in
+            win.isOnScreen &&
+            win.windowLayer == 0 &&
+            win.frame.width >= 200 &&
+            win.frame.height >= 150 &&
+            win.owningApplication?.bundleIdentifier != ownBundle
+        }
+        let uniqueBundleIds = Set(visibleWindows.compactMap { $0.owningApplication?.bundleIdentifier })
+        let iconByBundle: [String: String] = await MainActor.run {
+            var map: [String: String] = [:]
+            for bid in uniqueBundleIds {
+                if let icon = AppLauncherBridge.iconBase64(forBundleId: bid) {
+                    map[bid] = icon
+                }
+            }
+            return map
+        }
 
-        let mapped: [MacWindowItem] = shareable.windows.compactMap { win in
-            guard win.isOnScreen,
-                  win.windowLayer == 0,
-                  win.frame.width >= 200,
-                  win.frame.height >= 150,
-                  let owner = win.owningApplication,
-                  owner.bundleIdentifier != ownBundle else { return nil }
+        let mapped: [MacWindowItem] = visibleWindows.compactMap { win in
+            guard let owner = win.owningApplication else { return nil }
             let appName = owner.applicationName.isEmpty ? owner.bundleIdentifier : owner.applicationName
             let title = (win.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return MacWindowItem(
@@ -378,7 +390,8 @@ public actor ScreenStreamer {
                 title: title.isEmpty ? appName : title,
                 width: Int(win.frame.width.rounded()),
                 height: Int(win.frame.height.rounded()),
-                isFrontmost: owner.bundleIdentifier == frontBundle
+                isFrontmost: owner.bundleIdentifier == frontBundle,
+                iconBase64: iconByBundle[owner.bundleIdentifier]
             )
         }
 

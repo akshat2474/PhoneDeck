@@ -784,6 +784,7 @@ class DeckTransportManager(context: Context) {
             )
         }
         startPingLoop()
+        queryMacApps()
         pendingSharedUrl?.let { shared ->
             pendingSharedUrl = null
             launchMacApp(bundleId = null, name = null, url = shared)

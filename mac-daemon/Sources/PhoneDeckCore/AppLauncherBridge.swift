@@ -1,12 +1,14 @@
 import AppKit
 import Foundation
 
-/// Lists installed macOS apps (with mtime-cached /Applications discovery) and launches/focuses them
-/// reliably on macOS 14+ directly from the phone.
+/// Lists installed macOS apps (with mtime-cached /Applications discovery + cached 64x64 PNG icons)
+/// and launches/focuses them reliably on macOS 14+ directly from the phone.
 public enum AppLauncherBridge {
     private struct CachedAppMeta {
         let name: String
         let bundleId: String
+        let appPath: String
+        let iconBase64: String?
     }
 
     private static let pinnedBundleIds: [String] = [
@@ -26,6 +28,8 @@ public enum AppLauncherBridge {
     private static var cachedAppsDirMtime: Date?
     @MainActor
     private static var cachedCatalog: [CachedAppMeta] = []
+    @MainActor
+    private static var iconCache: [String: String] = [:]
 
     @MainActor
     public static func listApps() -> [MacAppItem] {
@@ -40,9 +44,26 @@ public enum AppLauncherBridge {
                 name: meta.name,
                 bundleId: meta.bundleId,
                 isRunning: runningIds.contains(meta.bundleId),
-                isFrontmost: frontId == meta.bundleId
+                isFrontmost: frontId == meta.bundleId,
+                iconBase64: meta.iconBase64
             )
         }
+    }
+
+    @MainActor
+    public static func iconBase64(forBundleId bundleId: String) -> String? {
+        if let cached = iconCache[bundleId] {
+            return cached
+        }
+        let workspace = NSWorkspace.shared
+        guard let url = workspace.urlForApplication(withBundleIdentifier: bundleId) else {
+            return nil
+        }
+        guard let encoded = renderIconPngBase64(forFilePath: url.path, workspace: workspace) else {
+            return nil
+        }
+        iconCache[bundleId] = encoded
+        return encoded
     }
 
     @MainActor
@@ -120,7 +141,14 @@ public enum AppLauncherBridge {
         for bundleId in pinnedBundleIds {
             if let url = workspace.urlForApplication(withBundleIdentifier: bundleId) {
                 seen.insert(bundleId)
-                result.append(CachedAppMeta(name: displayName(for: url, fallback: bundleId), bundleId: bundleId))
+                let icon = iconCache[bundleId] ?? renderIconPngBase64(forFilePath: url.path, workspace: workspace)
+                if let icon { iconCache[bundleId] = icon }
+                result.append(CachedAppMeta(
+                    name: displayName(for: url, fallback: bundleId),
+                    bundleId: bundleId,
+                    appPath: url.path,
+                    iconBase64: icon
+                ))
             }
         }
 
@@ -129,12 +157,56 @@ public enum AppLauncherBridge {
                   let bundleId = bundle.bundleIdentifier,
                   !seen.contains(bundleId) else { continue }
             seen.insert(bundleId)
-            result.append(CachedAppMeta(name: displayName(for: appURL, fallback: bundleId), bundleId: bundleId))
+            let icon = iconCache[bundleId] ?? renderIconPngBase64(forFilePath: appURL.path, workspace: workspace)
+            if let icon { iconCache[bundleId] = icon }
+            result.append(CachedAppMeta(
+                name: displayName(for: appURL, fallback: bundleId),
+                bundleId: bundleId,
+                appPath: appURL.path,
+                iconBase64: icon
+            ))
         }
 
         cachedAppsDirMtime = currentMtime
         cachedCatalog = result
         return result
+    }
+
+    @MainActor
+    private static func renderIconPngBase64(forFilePath path: String, workspace: NSWorkspace) -> String? {
+        let icon = workspace.icon(forFile: path)
+        let sizePx = 64
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: sizePx,
+            pixelsHigh: sizePx,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = NSSize(width: sizePx, height: sizePx)
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = ctx
+        ctx.imageInterpolation = .high
+        icon.draw(
+            in: NSRect(x: 0, y: 0, width: sizePx, height: sizePx),
+            from: .zero,
+            operation: .copy,
+            fraction: 1.0
+        )
+        guard let pngData = rep.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+        return pngData.base64EncodedString()
     }
 
     @MainActor

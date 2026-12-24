@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,10 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -45,14 +44,17 @@ import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import com.phonedeck.app.ui.theme.PhoneDeckTheme
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 
 /**
- * Isolated Apple Silicon telemetry instrument: collects TelemetryFrame in its own scope
- * so 4Hz updates never recompose the surrounding DeckScreen or keycaps.
+ * Isolated Nothing / Dot-Matrix Apple Silicon telemetry module:
+ * Collects TelemetryFrame in its own scope so 4Hz updates never recompose surrounding Deck keycaps.
  */
 @Composable
 fun BtopTelemetryCockpit(
@@ -79,7 +81,6 @@ fun BtopTelemetryCockpitContent(
 ) {
     val smoothCpu = remember { mutableFloatStateOf(frameState.value.latest.cpuTotalPct.toFloat()) }
     val smoothRam = remember { mutableFloatStateOf(ramPercent(frameState.value)) }
-    val smoothGpu = remember { mutableFloatStateOf(frameState.value.latest.gpuUtilPct.toFloat()) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -87,228 +88,250 @@ fun BtopTelemetryCockpitContent(
                 val target = frameState.value
                 val diffCpu = target.latest.cpuTotalPct.toFloat() - smoothCpu.floatValue
                 val diffRam = ramPercent(target) - smoothRam.floatValue
-                val diffGpu = target.latest.gpuUtilPct.toFloat() - smoothGpu.floatValue
-                if (abs(diffCpu) > 0.05f) smoothCpu.floatValue += diffCpu * 0.14f
-                if (abs(diffRam) > 0.05f) smoothRam.floatValue += diffRam * 0.12f
-                if (abs(diffGpu) > 0.05f) smoothGpu.floatValue += diffGpu * 0.14f
+                if (abs(diffCpu) > 0.05f) smoothCpu.floatValue += diffCpu * 0.16f
+                if (abs(diffRam) > 0.05f) smoothRam.floatValue += diffRam * 0.14f
             }
         }
     }
 
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
             .clip(shape)
-            .background(DeckColors.Surface)
+            .background(DeckColors.SurfaceRecessed)
+            .dotMatrixBackdrop(spacing = 11.dp, dotRadius = 0.75.dp)
             .border(1.dp, DeckColors.Hairline, shape)
-            .padding(if (compact) 12.dp else 16.dp),
+            .padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         InstrumentHeader(chipName = chipName, frameState = frameState)
 
-        if (compact) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(104.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PrecisionArcGauge(
-                    smoothCpu = smoothCpu,
-                    smoothRam = smoothRam,
-                    smoothGpu = smoothGpu,
-                    frameState = frameState,
-                    modifier = Modifier.size(100.dp)
-                )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    CoreEqualizerStrip(
-                        frameState = frameState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                    )
-                    TelemetrySparkline(
-                        frameState = frameState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    )
-                    BatteryStatusRow(frameState = frameState)
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1.3f),
-                contentAlignment = Alignment.Center
-            ) {
-                PrecisionArcGauge(
-                    smoothCpu = smoothCpu,
-                    smoothRam = smoothRam,
-                    smoothGpu = smoothGpu,
-                    frameState = frameState,
-                    modifier = Modifier.fillMaxSize(0.92f)
-                )
-            }
-
-            MetricSummaryRow(frameState = frameState)
-            Spacer(modifier = Modifier.height(8.dp))
-            CoreEqualizerStrip(
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.35f),
+            contentAlignment = Alignment.Center
+        ) {
+            DotMatrixRadialGauge(
+                smoothCpu = smoothCpu,
+                smoothRam = smoothRam,
                 frameState = frameState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
+                modifier = Modifier.fillMaxSize(0.95f)
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            TelemetrySparkline(
-                frameState = frameState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            BatteryStatusRow(frameState = frameState)
         }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DeckColors.Hairline)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        MetricSummaryRow(frameState = frameState)
+        Spacer(modifier = Modifier.height(6.dp))
+        DottedCoreMatrixStrip(
+            frameState = frameState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        TelemetryWaveformPlot(
+            frameState = frameState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        BatteryStatusRow(frameState = frameState)
     }
 }
 
 @Composable
 private fun InstrumentHeader(chipName: String, frameState: State<TelemetryFrame>) {
-    val thermal = frameState.value.latest.thermalState.replaceFirstChar { it.uppercase() }
-    val thermalColor = when (frameState.value.latest.thermalState) {
-        "critical" -> DeckColors.SemanticNegative
-        "serious" -> DeckColors.SemanticCaution
-        else -> DeckColors.InkMuted
+    val state = frameState.value.latest.thermalState
+    val thermalLabel = when (state) {
+        "critical" -> "CRIT"
+        "serious" -> "WARM"
+        "fair" -> "FAIR"
+        else -> "NOM"
     }
+    val dotColor = when (state) {
+        "critical" -> DeckColors.SignalRed
+        "serious" -> DeckColors.SemanticCaution
+        else -> DeckColors.SemanticPositive
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = chipName.removePrefix("Apple "),
-            color = DeckColors.InkSecondary,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp
-        )
-        Text(
-            text = thermal,
-            color = thermalColor,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Normal,
-                fontSize = 11.sp,
-                fontFeatureSettings = "tnum"
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SignalRed)
             )
-        )
-    }
-}
-
-/**
- * Un-glowing precision concentric arc instrument:
- * Ember accent leads on CPU; RAM and GPU step down quietly in neutral tones.
- */
-@Composable
-private fun PrecisionArcGauge(
-    smoothCpu: State<Float>,
-    smoothRam: State<Float>,
-    smoothGpu: State<Float>,
-    frameState: State<TelemetryFrame>,
-    modifier: Modifier = Modifier
-) {
-    val latest = frameState.value.latest
-    Box(
-        modifier = modifier.drawWithCache {
-            val strokeCpu = size.minDimension * 0.052f
-            val strokeRam = size.minDimension * 0.040f
-            val strokeGpu = size.minDimension * 0.032f
-            val trackColor = Color(0xFF212022)
-            val cpuColor = DeckColors.Ember
-            val ramColor = DeckColors.InkPrimary.copy(alpha = 0.72f)
-            val gpuColor = DeckColors.InkMuted
-            val startAngle = 135f
-            val maxSweep = 270f
-
-            onDrawBehind {
-                val cpu = smoothCpu.value.coerceIn(0f, 100f)
-                val ram = smoothRam.value.coerceIn(0f, 100f)
-                val gpu = smoothGpu.value.coerceIn(0f, 100f)
-
-                val minDim = min(size.width, size.height)
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-
-                drawHairlineArc(cx, cy, minDim * 0.44f, strokeCpu, startAngle, maxSweep, cpu / 100f, cpuColor, trackColor)
-                drawHairlineArc(cx, cy, minDim * 0.35f, strokeRam, startAngle, maxSweep, ram / 100f, ramColor, trackColor)
-                drawHairlineArc(cx, cy, minDim * 0.27f, strokeGpu, startAngle, maxSweep, gpu / 100f, gpuColor, trackColor)
-            }
-        },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "${latest.cpuTotalPct.toInt()}%",
+                text = chipName.removePrefix("Apple ").uppercase(),
                 color = DeckColors.InkPrimary,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 22.sp,
-                    fontFeatureSettings = "tnum"
+                    fontSize = 11.sp,
+                    letterSpacing = 0.6.sp
                 )
             )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
             Text(
-                text = "Cpu",
+                text = thermalLabel,
                 color = DeckColors.InkMuted,
-                fontFamily = DeckFonts.Interface,
-                fontWeight = FontWeight.Normal,
-                fontSize = 11.sp
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 10.sp,
+                    fontFeatureSettings = "tnum"
+                )
             )
         }
     }
 }
 
-private fun DrawScope.drawHairlineArc(
+/**
+ * Nothing OS–inspired discrete 36-dot Glyph ring + 5x7 LED dot-matrix CPU readout.
+ */
+@Composable
+private fun DotMatrixRadialGauge(
+    smoothCpu: State<Float>,
+    smoothRam: State<Float>,
+    frameState: State<TelemetryFrame>,
+    modifier: Modifier = Modifier
+) {
+    val cpuInt = frameState.value.latest.cpuTotalPct.toInt().coerceIn(0, 100)
+    val highLoad = cpuInt >= 75
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val outerDots = 36
+            val innerDots = 24
+            val startDeg = 135.0
+            val sweepDeg = 270.0
+            val unlitColor = DeckColors.DotDim
+            val litWhite = DeckColors.InkPrimary
+            val litRed = DeckColors.SignalRed
+            val ramLit = DeckColors.InkMuted
+
+            onDrawBehind {
+                val minDim = min(size.width, size.height)
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val outerR = minDim * 0.45f
+                val innerR = minDim * 0.36f
+                val outerDotR = (minDim * 0.019f).coerceAtLeast(1.8f)
+                val innerDotR = (minDim * 0.012f).coerceAtLeast(1.2f)
+
+                val cpuFrac = smoothCpu.value.coerceIn(0f, 100f) / 100f
+                val ramFrac = smoothRam.value.coerceIn(0f, 100f) / 100f
+
+                drawDottedRing(
+                    cx = cx,
+                    cy = cy,
+                    radius = outerR,
+                    dotCount = outerDots,
+                    dotRadius = outerDotR,
+                    startDeg = startDeg,
+                    sweepDeg = sweepDeg,
+                    fraction = cpuFrac,
+                    baseLit = litWhite,
+                    peakLit = litRed,
+                    peakThreshold = 0.72f,
+                    unlit = unlitColor
+                )
+                drawDottedRing(
+                    cx = cx,
+                    cy = cy,
+                    radius = innerR,
+                    dotCount = innerDots,
+                    dotRadius = innerDotR,
+                    startDeg = startDeg,
+                    sweepDeg = sweepDeg,
+                    fraction = ramFrac,
+                    baseLit = ramLit,
+                    peakLit = ramLit,
+                    peakThreshold = 1.1f,
+                    unlit = unlitColor.copy(alpha = 0.65f)
+                )
+            }
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            DotMatrixText(
+                text = "$cpuInt%",
+                dotSize = 2.6.dp,
+                dotGap = 1.3.dp,
+                litColor = if (highLoad) DeckColors.SignalRed else DeckColors.InkPrimary,
+                unlitColor = DeckColors.DotDim.copy(alpha = 0.7f)
+            )
+            Text(
+                text = "CPU LOAD",
+                color = DeckColors.InkMuted,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 9.sp,
+                    letterSpacing = 0.8.sp
+                )
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawDottedRing(
     cx: Float,
     cy: Float,
     radius: Float,
-    strokeWidth: Float,
-    startAngle: Float,
-    maxSweep: Float,
+    dotCount: Int,
+    dotRadius: Float,
+    startDeg: Double,
+    sweepDeg: Double,
     fraction: Float,
-    color: Color,
-    trackColor: Color
+    baseLit: Color,
+    peakLit: Color,
+    peakThreshold: Float,
+    unlit: Color
 ) {
-    val topLeft = Offset(cx - radius, cy - radius)
-    val arcSize = Size(radius * 2f, radius * 2f)
-    val sweep = maxSweep * fraction.coerceIn(0.015f, 1f)
-
-    drawArc(
-        color = trackColor,
-        startAngle = startAngle,
-        sweepAngle = maxSweep,
-        useCenter = false,
-        topLeft = topLeft,
-        size = arcSize,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-    )
-    drawArc(
-        color = color,
-        startAngle = startAngle,
-        sweepAngle = sweep,
-        useCenter = false,
-        topLeft = topLeft,
-        size = arcSize,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-    )
+    val litCount = (dotCount * fraction).toInt().coerceIn(0, dotCount)
+    for (i in 0 until dotCount) {
+        val t = i.toDouble() / (dotCount - 1).coerceAtLeast(1)
+        val angleRad = (startDeg + sweepDeg * t) * PI / 180.0
+        val x = cx + (radius * cos(angleRad)).toFloat()
+        val y = cy + (radius * sin(angleRad)).toFloat()
+        val isLit = i < litCount
+        val color = when {
+            !isLit -> unlit
+            t >= peakThreshold -> peakLit
+            else -> baseLit
+        }
+        drawCircle(color = color, radius = dotRadius, center = Offset(x, y))
+    }
 }
 
 @Composable
@@ -318,11 +341,14 @@ private fun MetricSummaryRow(frameState: State<TelemetryFrame>) {
     val totalGb = (t.ramTotalBytes / 1_073_741_824.0).coerceAtLeast(1.0)
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        MetricColumn("Cpu", "${t.cpuTotalPct.toInt()}%", DeckColors.Ember)
-        MetricColumn("Memory", String.format("%.1f/%.0f GB", usedGb, totalGb), DeckColors.InkPrimary)
-        MetricColumn("Gpu", "${t.gpuUtilPct.toInt()}%", DeckColors.InkSecondary)
+        MetricColumn("CPU", "${t.cpuTotalPct.toInt()}%", if (t.cpuTotalPct >= 75.0) DeckColors.SignalRed else DeckColors.InkPrimary)
+        Box(modifier = Modifier.width(1.dp).height(20.dp).background(DeckColors.Hairline))
+        MetricColumn("MEM", String.format("%.1f/%.0fG", usedGb, totalGb), DeckColors.InkPrimary)
+        Box(modifier = Modifier.width(1.dp).height(20.dp).background(DeckColors.Hairline))
+        MetricColumn("GPU", "${t.gpuUtilPct.toInt()}%", DeckColors.InkSecondary)
     }
 }
 
@@ -332,8 +358,7 @@ private fun MetricColumn(label: String, value: String, valueColor: Color) {
         Text(
             text = label,
             color = DeckColors.InkMuted,
-            fontFamily = DeckFonts.Interface,
-            fontSize = 11.sp
+            style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.6.sp)
         )
         Text(
             text = value,
@@ -348,21 +373,25 @@ private fun MetricColumn(label: String, value: String, valueColor: Color) {
     }
 }
 
+/**
+ * Discrete LED dot-column core equalizer (5 stacked circular LEDs per Apple Silicon P/E core).
+ */
 @Composable
-private fun CoreEqualizerStrip(
+private fun DottedCoreMatrixStrip(
     frameState: State<TelemetryFrame>,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(DeckColors.Canvas)
+            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(6.dp))
             .drawWithCache {
-                val trackColor = Color(0xFF1E1D1F)
-                val pCoreInk = DeckColors.InkPrimary.copy(alpha = 0.85f)
-                val eCoreInk = DeckColors.InkSecondary.copy(alpha = 0.65f)
-                val hotInk = DeckColors.Ember
+                val rows = 5
+                val unlit = DeckColors.DotDim
+                val pLit = DeckColors.InkPrimary
+                val eLit = DeckColors.InkSecondary
+                val hot = DeckColors.SignalRed
 
                 onDrawBehind {
                     val latest = frameState.value.latest
@@ -371,75 +400,59 @@ private fun CoreEqualizerStrip(
                     val total = pCores.size + eCores.size
                     if (total == 0) return@onDrawBehind
 
-                    val pad = 4.dp.toPx()
-                    val gap = 3.dp.toPx()
-                    val splitGap = 8.dp.toPx()
-                    val extraGap = if (pCores.isNotEmpty() && eCores.isNotEmpty()) splitGap else 0f
-                    val usableW = size.width - pad * 2 - gap * (total - 1) - extraGap
-                    val barW = (usableW / total).coerceAtLeast(2f)
-                    val maxH = size.height - pad * 2
-                    var x = pad
+                    val padX = 5.dp.toPx()
+                    val padY = 4.dp.toPx()
+                    val splitGap = if (pCores.isNotEmpty() && eCores.isNotEmpty()) 6.dp.toPx() else 0f
+                    val usableW = size.width - padX * 2 - splitGap
+                    val colPitch = usableW / total
+                    val rowPitch = (size.height - padY * 2) / rows
+                    val dotR = (min(colPitch, rowPitch) * 0.34f).coerceIn(1.2f, 2.6f)
 
-                    pCores.forEach { load ->
-                        drawCoreBar(x, pad, barW, maxH, load.toFloat(), pCoreInk, hotInk, trackColor)
-                        x += barW + gap
+                    fun drawCoreCol(cx: Float, loadPct: Double, litColor: Color) {
+                        val litRows = ((loadPct.coerceIn(0.0, 100.0) / 100.0) * rows).toInt().coerceIn(0, rows)
+                        for (r in 0 until rows) {
+                            val cy = size.height - padY - (r + 0.5f) * rowPitch
+                            val lit = r < litRows
+                            val color = when {
+                                !lit -> unlit
+                                r == rows - 1 && loadPct >= 82.0 -> hot
+                                else -> litColor
+                            }
+                            drawCircle(color = color, radius = dotR, center = Offset(cx, cy))
+                        }
                     }
-                    if (extraGap > 0f) x += splitGap
+
+                    var x = padX + colPitch * 0.5f
+                    pCores.forEach { load ->
+                        drawCoreCol(x, load, pLit)
+                        x += colPitch
+                    }
+                    x += splitGap
                     eCores.forEach { load ->
-                        drawCoreBar(x, pad, barW, maxH, load.toFloat(), eCoreInk, hotInk, trackColor)
-                        x += barW + gap
+                        drawCoreCol(x, load, eLit)
+                        x += colPitch
                     }
                 }
             }
     )
 }
 
-private fun DrawScope.drawCoreBar(
-    x: Float,
-    topPad: Float,
-    width: Float,
-    maxHeight: Float,
-    loadPct: Float,
-    baseColor: Color,
-    hotColor: Color,
-    trackColor: Color
-) {
-    val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-    drawRoundRect(
-        color = trackColor,
-        topLeft = Offset(x, topPad),
-        size = Size(width, maxHeight),
-        cornerRadius = radius
-    )
-    val fillH = maxHeight * (loadPct.coerceIn(6f, 100f) / 100f)
-    drawRoundRect(
-        color = if (loadPct >= 85f) hotColor else baseColor,
-        topLeft = Offset(x, topPad + (maxHeight - fillH)),
-        size = Size(width, fillH),
-        cornerRadius = radius
-    )
-}
-
 @Composable
-private fun TelemetrySparkline(
+private fun TelemetryWaveformPlot(
     frameState: State<TelemetryFrame>,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
+            .background(DeckColors.Canvas)
+            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(6.dp))
             .drawWithCache {
                 val cpuPath = Path()
-                val cpuFillPath = Path()
                 val gpuPath = Path()
-                val gridColor = DeckColors.Hairline
-                val cpuFill = Brush.verticalGradient(
-                    colors = listOf(DeckColors.Ember.copy(alpha = 0.14f), Color.Transparent)
-                )
-                val strokeCpu = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                val strokeGpu = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                val dotGrid = DeckColors.DotDim
+                val strokeCpu = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                val strokeGpu = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round)
 
                 onDrawBehind {
                     val frame = frameState.value
@@ -447,38 +460,47 @@ private fun TelemetrySparkline(
                     val w = size.width
                     val h = size.height
 
-                    drawLine(gridColor, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
+                    // Subtle instrument dot-grid ticks
+                    val cols = 12
+                    val rows = 3
+                    for (r in 1..rows) {
+                        val gy = h * (r.toFloat() / (rows + 1))
+                        for (c in 1 until cols) {
+                            val gx = w * (c.toFloat() / cols)
+                            drawCircle(dotGrid, radius = 1f, center = Offset(gx, gy))
+                        }
+                    }
 
                     cpuPath.rewind()
-                    cpuFillPath.rewind()
                     gpuPath.rewind()
 
                     val stepX = w / (count - 1).coerceAtLeast(1)
                     val startIdx = frame.writeIndex
+                    var lastCpuY = h * 0.5f
 
                     for (i in 0 until count) {
                         val ringIdx = (startIdx + i) % count
                         val x = i * stepX
                         val cpuY = h - (frame.cpuHistory[ringIdx] / 100f) * (h - 8f) - 4f
                         val gpuY = h - (frame.gpuHistory[ringIdx] / 100f) * (h - 8f) - 4f
+                        lastCpuY = cpuY
 
                         if (i == 0) {
                             cpuPath.moveTo(x, cpuY)
-                            cpuFillPath.moveTo(x, h)
-                            cpuFillPath.lineTo(x, cpuY)
                             gpuPath.moveTo(x, gpuY)
                         } else {
                             cpuPath.lineTo(x, cpuY)
-                            cpuFillPath.lineTo(x, cpuY)
                             gpuPath.lineTo(x, gpuY)
                         }
                     }
-                    cpuFillPath.lineTo(w, h)
-                    cpuFillPath.close()
 
-                    drawPath(cpuFillPath, brush = cpuFill)
-                    drawPath(gpuPath, color = DeckColors.InkMuted.copy(alpha = 0.65f), style = strokeGpu)
-                    drawPath(cpuPath, color = DeckColors.Ember, style = strokeCpu)
+                    drawPath(gpuPath, color = DeckColors.InkMuted.copy(alpha = 0.7f), style = strokeGpu)
+                    drawPath(cpuPath, color = DeckColors.SignalRed, style = strokeCpu)
+                    drawCircle(
+                        color = DeckColors.InkPrimary,
+                        radius = 2.4.dp.toPx(),
+                        center = Offset(w - 2.dp.toPx(), lastCpuY)
+                    )
                 }
             }
     )
@@ -488,12 +510,12 @@ private fun TelemetrySparkline(
 private fun BatteryStatusRow(frameState: State<TelemetryFrame>) {
     val t = frameState.value.latest
     val batColor = when {
-        t.batteryPct <= 15 && !t.batteryCharging -> DeckColors.SemanticNegative
+        t.batteryPct <= 15 && !t.batteryCharging -> DeckColors.SignalRed
         t.batteryCharging -> DeckColors.SemanticPositive
         else -> DeckColors.InkSecondary
     }
     val timeLabel = if (t.batteryMinutesLeft > 0) {
-        "${t.batteryMinutesLeft / 60}h ${(t.batteryMinutesLeft % 60).toString().padStart(2, '0')}m"
+        "${t.batteryMinutesLeft / 60}h${(t.batteryMinutesLeft % 60).toString().padStart(2, '0')}m"
     } else {
         if (t.batteryCharging) "AC" else "—"
     }
@@ -504,22 +526,22 @@ private fun BatteryStatusRow(frameState: State<TelemetryFrame>) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = if (t.batteryCharging) "Charging ${t.batteryPct}%" else "Battery ${t.batteryPct}%",
+            text = if (t.batteryCharging) "CHG ${t.batteryPct}%" else "BAT ${t.batteryPct}%",
             color = batColor,
             style = TextStyle(
                 fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Normal,
-                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
                 fontFeatureSettings = "tnum"
             )
         )
         Text(
-            text = String.format("%.1f W · %s", t.batteryWatts, timeLabel),
+            text = String.format("%.1fW · %s", t.batteryWatts, timeLabel),
             color = DeckColors.InkMuted,
             style = TextStyle(
                 fontFamily = DeckFonts.Mono,
                 fontWeight = FontWeight.Normal,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontFeatureSettings = "tnum"
             )
         )
@@ -531,7 +553,7 @@ private fun ramPercent(frame: TelemetryFrame): Float {
     return ((frame.latest.ramUsedBytes.toDouble() / total.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
 }
 
-@Preview(widthDp = 240, heightDp = 340, backgroundColor = 0xFF0A0A0B, showBackground = true)
+@Preview(widthDp = 240, heightDp = 340, backgroundColor = 0xFF000000, showBackground = true)
 @Composable
 fun BtopTelemetryDialPreview() {
     PhoneDeckTheme {

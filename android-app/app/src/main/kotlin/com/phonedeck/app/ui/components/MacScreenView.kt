@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
@@ -558,14 +559,15 @@ private fun SideRailButton(label: String, active: Boolean, onClick: () -> Unit) 
             .fillMaxWidth()
             .height(26.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .background(if (active) DeckColors.SignalRed else DeckColors.Surface)
+            .border(1.dp, if (active) DeckColors.SignalRed else DeckColors.Hairline, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
+            color = DeckColors.InkPrimary,
             fontFamily = DeckFonts.Interface,
             fontWeight = FontWeight.Medium,
             fontSize = 10.sp,
@@ -587,7 +589,8 @@ private fun SideRailHzButton(
             .fillMaxWidth()
             .height(28.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .background(if (active) DeckColors.SignalRed else DeckColors.Surface)
+            .border(1.dp, if (active) DeckColors.SignalRed else DeckColors.Hairline, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -595,7 +598,7 @@ private fun SideRailHzButton(
     ) {
         Text(
             text = "${preferredFps}Hz",
-            color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
+            color = DeckColors.InkPrimary,
             fontFamily = DeckFonts.Interface,
             fontWeight = FontWeight.SemiBold,
             fontSize = 10.sp,
@@ -605,7 +608,7 @@ private fun SideRailHzButton(
         if (liveFps != null && liveFps > 0) {
             Text(
                 text = "${liveFps}fps",
-                color = if (active) DeckColors.Canvas.copy(alpha = 0.85f) else DeckColors.InkSecondary,
+                color = if (active) DeckColors.InkPrimary.copy(alpha = 0.85f) else DeckColors.InkSecondary,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
                     fontSize = 9.sp,
@@ -824,14 +827,15 @@ private fun HudControl(label: String, active: Boolean, onClick: () -> Unit) {
         text = label,
         color = if (active) DeckColors.Canvas else DeckColors.InkPrimary,
         fontFamily = DeckFonts.Interface,
-        fontWeight = FontWeight.Medium,
+        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
         fontSize = 11.sp,
         maxLines = 1,
         modifier = Modifier
             .clip(shape)
-            .background(if (active) DeckColors.Ember else DeckColors.SurfaceRaised)
+            .background(if (active) DeckColors.SurfaceInverted else DeckColors.Surface)
+            .border(1.dp, if (active) DeckColors.SurfaceInverted else DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }
 
@@ -926,13 +930,14 @@ private fun ScreenWindowSwitcherDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        val shape = RoundedCornerShape(16.dp)
+        val shape = RoundedCornerShape(14.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.78f)
                 .heightIn(max = 316.dp)
                 .clip(shape)
-                .background(DeckColors.Surface)
+                .background(DeckColors.SurfaceRecessed)
+                .dotMatrixBackdrop(spacing = 12.dp, dotRadius = 0.75.dp)
                 .border(1.dp, DeckColors.HairlineStrong, shape)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1006,6 +1011,8 @@ private fun DrawerWindowsList(
                 title = win.appName,
                 subtitle = "${win.title} · ${win.width}×${win.height}",
                 selected = activeWindowId == win.windowId,
+                bundleId = win.bundleId,
+                iconBase64 = win.iconBase64,
                 onClick = { onSelectWindow(win) }
             )
         }
@@ -1209,8 +1216,10 @@ private fun DrawerAppsList(
         items(items = filteredApps, key = { it.bundleId }) { app ->
             WindowOptionRow(
                 title = app.name,
-                subtitle = if (app.isRunning) "Running · tap to focus & stream" else "Closed · tap to launch & stream",
+                subtitle = if (app.isRunning) "RUNNING · tap to focus & stream" else "IDLE · tap to launch & stream",
                 selected = app.isFrontmost,
+                bundleId = app.bundleId,
+                iconBase64 = app.iconBase64,
                 onClick = { onLaunchApp(app) }
             )
         }
@@ -1222,6 +1231,8 @@ private fun WindowOptionRow(
     title: String,
     subtitle: String,
     selected: Boolean,
+    bundleId: String? = null,
+    iconBase64: String? = null,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
@@ -1229,13 +1240,37 @@ private fun WindowOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (selected) DeckColors.SurfaceRaised else DeckColors.SurfaceRecessed)
-            .border(1.dp, if (selected) DeckColors.Ember else DeckColors.Hairline, shape)
+            .background(if (selected) DeckColors.SurfaceRaised else DeckColors.Surface)
+            .border(1.dp, if (selected) DeckColors.SignalRed else DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (bundleId != null) {
+            MacAppIcon(
+                bundleId = bundleId,
+                appName = title,
+                iconBase64 = iconBase64,
+                size = 28.dp
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(DeckColors.SurfaceRecessed)
+                    .border(1.dp, DeckColors.Hairline, RoundedCornerShape(7.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DesktopMac,
+                    contentDescription = title,
+                    tint = DeckColors.InkPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
@@ -1250,17 +1285,16 @@ private fun WindowOptionRow(
                 text = subtitle,
                 color = DeckColors.InkMuted,
                 fontFamily = DeckFonts.Mono,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
         Box(
             modifier = Modifier
-                .size(7.dp)
+                .size(6.dp)
                 .clip(CircleShape)
-                .background(if (selected) DeckColors.Ember else DeckColors.HairlineStrong)
+                .background(if (selected) DeckColors.SignalRed else DeckColors.DotMid)
         )
     }
 }

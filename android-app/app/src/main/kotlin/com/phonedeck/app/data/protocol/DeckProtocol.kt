@@ -231,7 +231,8 @@ data class MacWindowItem(
     val title: String,
     val width: Int,
     val height: Int,
-    val isFrontmost: Boolean
+    val isFrontmost: Boolean,
+    val iconBase64: String? = null
 )
 
 @Serializable
@@ -269,7 +270,8 @@ data class MacAppItem(
     val name: String,
     val bundleId: String,
     val isRunning: Boolean,
-    val isFrontmost: Boolean
+    val isFrontmost: Boolean,
+    val iconBase64: String? = null
 )
 
 @Serializable

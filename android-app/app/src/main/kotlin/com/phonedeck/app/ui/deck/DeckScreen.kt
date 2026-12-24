@@ -62,11 +62,14 @@ import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
 import com.phonedeck.app.ui.components.BtopTelemetryCockpit
+import com.phonedeck.app.ui.components.DotMatrixText
 import com.phonedeck.app.ui.components.KillPortSheet
+import com.phonedeck.app.ui.components.MacAppIcon
 import com.phonedeck.app.ui.components.MacAppsView
 import com.phonedeck.app.ui.components.MacScreenView
 import com.phonedeck.app.ui.components.PairingOverlay
 import com.phonedeck.app.ui.components.TactileKeycap
+import com.phonedeck.app.ui.components.dotMatrixBackdrop
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import com.phonedeck.app.ui.theme.DeckMotion
@@ -325,27 +328,41 @@ private fun SleepStandbyVeil() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.94f)),
+            .background(Color.Black.copy(alpha = 0.96f))
+            .dotMatrixBackdrop(spacing = 14.dp, dotRadius = 0.7.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
+            DotMatrixText(
                 text = timeString,
-                color = DeckColors.InkPrimary.copy(alpha = 0.48f),
-                fontFamily = DeckFonts.Editorial,
-                fontWeight = FontWeight.Normal,
-                fontSize = 44.sp,
-                letterSpacing = (-1.5).sp
+                dotSize = 5.5.dp,
+                dotGap = 2.4.dp,
+                litColor = DeckColors.InkPrimary.copy(alpha = 0.80f),
+                unlitColor = DeckColors.DotDim.copy(alpha = 0.45f)
             )
-            Text(
-                text = "Mac sleeping",
-                color = DeckColors.InkMuted.copy(alpha = 0.6f),
-                fontFamily = DeckFonts.Interface,
-                fontSize = 12.sp
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
+                )
+                Text(
+                    text = "MAC STANDBY",
+                    color = DeckColors.InkMuted,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                )
+            }
         }
     }
 }
@@ -413,18 +430,29 @@ private fun DeckHeaderBar(
 
 @Composable
 private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Modifier) {
+    val activeIcon = remember(session.activeBundleId, session.macApps) {
+        session.macApps.firstOrNull {
+            it.bundleId.equals(session.activeBundleId, ignoreCase = true)
+        }?.iconBase64
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
     ) {
+        MacAppIcon(
+            bundleId = session.activeBundleId.ifBlank { session.activeAppName },
+            appName = session.activeAppName,
+            iconBase64 = activeIcon,
+            size = 24.dp
+        )
         Text(
             text = session.activeAppName,
             color = DeckColors.InkPrimary,
-            fontFamily = DeckFonts.Editorial,
-            fontWeight = FontWeight.Medium,
-            fontSize = 20.sp,
-            letterSpacing = (-0.4).sp,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            letterSpacing = (-0.3).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -432,8 +460,8 @@ private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Mod
             Text(
                 text = session.toastMessage,
                 color = DeckColors.InkSecondary,
-                fontFamily = DeckFonts.Interface,
-                fontSize = 12.sp,
+                fontFamily = DeckFonts.Mono,
+                fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -446,36 +474,52 @@ private fun HeaderNavTabs(
     activeMode: DeckWorkspaceMode,
     onSelectMode: (DeckWorkspaceMode) -> Unit
 ) {
-    QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK) { onSelectMode(DeckWorkspaceMode.DECK) }
-    QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN) { onSelectMode(DeckWorkspaceMode.SCREEN) }
-    QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS) { onSelectMode(DeckWorkspaceMode.APPS) }
+    val pillShape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .clip(pillShape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, pillShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK) { onSelectMode(DeckWorkspaceMode.DECK) }
+        QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN) { onSelectMode(DeckWorkspaceMode.SCREEN) }
+        QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS) { onSelectMode(DeckWorkspaceMode.APPS) }
+    }
 }
 
 /**
- * Quiet editorial navigation tab with a crisp 1.5dp ember bottom underline when selected.
+ * Nothing-style inverted hardware segmented switch:
+ * Crisp stark-white active capsule with pitch-black text and a tiny Nothing Red indicator dot.
  */
 @Composable
 private fun QuietNavTab(label: String, selected: Boolean, onClick: () -> Unit) {
-    Column(
+    val shape = RoundedCornerShape(7.dp)
+    Row(
         modifier = Modifier
-            .width(IntrinsicSize.Max)
+            .clip(shape)
+            .background(if (selected) DeckColors.SurfaceInverted else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SignalRed)
+            )
+        }
         Text(
             text = label,
-            color = if (selected) DeckColors.InkPrimary else DeckColors.InkMuted,
+            color = if (selected) DeckColors.Canvas else DeckColors.InkSecondary,
             fontFamily = DeckFonts.Interface,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            fontSize = 13.sp
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.5.dp)
-                .background(if (selected) DeckColors.Ember else Color.Transparent)
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 12.sp
         )
     }
 }
@@ -548,19 +592,20 @@ private fun MorphingKeycapGrid(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            rows.forEach { rowActions ->
+            rows.forEachIndexed { rowIdx, rowActions ->
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    rowActions.forEach { action ->
+                    rowActions.forEachIndexed { colIdx, action ->
                         TactileKeycap(
                             action = action,
                             feedback = feedbackMap[action.id] ?: ActionFeedback(),
                             onPressDown = onKeyPressDown,
                             onReleaseInvoke = { onInvokeAction(action) },
+                            keyIndex = rowIdx * columns + colIdx + 1,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
