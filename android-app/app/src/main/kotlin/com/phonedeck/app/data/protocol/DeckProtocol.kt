@@ -195,7 +195,8 @@ data class BrowserTabOpPayload(
 data class ScreenStreamStartPayload(
     val maxWidth: Int = 1280,
     val fps: Int = 18,
-    val quality: Double = 0.62
+    val quality: Double = 0.62,
+    val displayIndex: Int? = null
 )
 
 @Serializable
@@ -207,6 +208,8 @@ data class ScreenStreamStatusPayload(
     val width: Int = 0,
     val height: Int = 0,
     val fps: Int = 0,
+    val displayIndex: Int? = null,
+    val displayCount: Int? = null,
     val error: String? = null
 )
 

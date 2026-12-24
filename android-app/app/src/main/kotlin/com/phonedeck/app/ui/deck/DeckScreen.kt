@@ -75,6 +75,7 @@ import com.phonedeck.app.ui.theme.PhoneDeckTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -140,6 +141,7 @@ fun DeckRoute(
             transport.sendBrowserTabOp("new_tab", url = url)
         },
         onRetryStream = { transport.startScreenStream() },
+        onSwitchDisplay = { transport.switchScreenDisplay() },
         onRemoteInput = { input -> transport.sendRemoteInput(input) },
         onRefreshApps = { transport.queryMacApps() },
         onLaunchApp = { app ->
@@ -202,6 +204,7 @@ fun DeckScreen(
     onUpdateTabUrl: (BrowserTabItem, String) -> Unit,
     onOpenNewTab: (String) -> Unit,
     onRetryStream: () -> Unit,
+    onSwitchDisplay: () -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
     onRefreshApps: () -> Unit,
     onLaunchApp: (MacAppItem) -> Unit
@@ -227,6 +230,7 @@ fun DeckScreen(
                     frameFlow = screenFrameFlow,
                     streamStatus = session.screenStatus,
                     onRetryStream = onRetryStream,
+                    onSwitchDisplay = onSwitchDisplay,
                     onRemoteInput = onRemoteInput,
                     modifier = Modifier
                         .weight(1f)
@@ -329,7 +333,13 @@ fun DeckScreen(
 
 @Composable
 private fun SleepStandbyVeil() {
-    val timeString = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) }
+    var timeString by remember { mutableStateOf(formatCurrentTime()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            timeString = formatCurrentTime()
+            delay(10_000L)
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -635,9 +645,13 @@ fun DeckScreenLandscapePreview() {
             onUpdateTabUrl = { _, _ -> },
             onOpenNewTab = {},
             onRetryStream = {},
+            onSwitchDisplay = {},
             onRemoteInput = {},
             onRefreshApps = {},
             onLaunchApp = {}
         )
     }
 }
+
+private fun formatCurrentTime(): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())

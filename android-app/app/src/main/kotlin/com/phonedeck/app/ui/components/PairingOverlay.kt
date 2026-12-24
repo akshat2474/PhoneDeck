@@ -41,6 +41,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.phonedeck.app.data.transport.DeckTransportManager
 import com.phonedeck.app.data.transport.DiscoveredMac
+import com.phonedeck.app.data.transport.PairingUriParser
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 
@@ -151,14 +152,30 @@ fun PairingOverlay(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Text(
+                text = "Tip: Scan the Mac menu bar QR code with your phone camera to auto-pair, or enter the PIN below.",
+                color = DeckColors.InkMuted,
+                fontFamily = DeckFonts.Interface,
+                fontSize = 11.sp
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = host,
-                    onValueChange = { host = it },
-                    label = { Text("Host") },
+                    onValueChange = { input ->
+                        val parsed = PairingUriParser.parse(input)
+                        if (parsed != null) {
+                            host = parsed.host
+                            portText = parsed.port.toString()
+                            if (parsed.pin != null) pin = parsed.pin
+                        } else {
+                            host = input
+                        }
+                    },
+                    label = { Text("Host or phonedeck:// URI") },
                     singleLine = true,
                     modifier = Modifier.weight(1.75f)
                 )

@@ -4,10 +4,14 @@ import com.phonedeck.app.data.protocol.ActionInvokePayload
 import com.phonedeck.app.data.protocol.IncomingMessage
 import com.phonedeck.app.data.protocol.ProtocolCodec
 import com.phonedeck.app.data.protocol.TelemetryPayload
+import com.phonedeck.app.data.transport.PairingUriParser
+import com.phonedeck.app.data.transport.ScreenFrameDecoder
 import com.phonedeck.app.data.transport.TelemetryFrame
 import java.io.File
+import okio.ByteString.Companion.of
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +52,22 @@ class DeckProtocolTest {
         assertNotNull(portList)
         assertEquals(2, portList!!.payload.ports.size)
         assertEquals(3000, portList.payload.ports[0].port)
+
+        val browserTabs = ProtocolCodec.decode(readFixture("browser_tabs.json")) as? IncomingMessage.BrowserTabs
+        assertNotNull(browserTabs)
+        assertEquals("Brave Browser", browserTabs!!.payload.browser)
+        assertEquals(2, browserTabs.payload.tabs.size)
+
+        val screenStatus = ProtocolCodec.decode(readFixture("screen_stream_status.json")) as? IncomingMessage.ScreenStreamStatus
+        assertNotNull(screenStatus)
+        assertTrue(screenStatus!!.payload.streaming)
+        assertEquals(1280, screenStatus.payload.width)
+        assertEquals(2, screenStatus.payload.displayCount)
+
+        val appList = ProtocolCodec.decode(readFixture("app_list.json")) as? IncomingMessage.AppList
+        assertNotNull(appList)
+        assertEquals(2, appList!!.payload.apps.size)
+        assertEquals("com.brave.Browser", appList.payload.apps[0].bundleId)
     }
 
     @Test
@@ -73,22 +93,37 @@ class DeckProtocolTest {
     }
 
     @Test
-    fun decodesTabsAppsAndScreenStatus() {
-        val tabsJson = """{"v":1,"type":"browser_tabs","payload":{"requestId":"t1","browser":"Brave Browser","tabs":[{"windowIndex":1,"tabIndex":1,"title":"YouTube","url":"https://youtube.com","isActive":true}]}}"""
-        val tabs = ProtocolCodec.decode(tabsJson) as? IncomingMessage.BrowserTabs
-        assertNotNull(tabs)
-        assertEquals("Brave Browser", tabs!!.payload.browser)
-        assertEquals(1, tabs.payload.tabs.size)
+    fun parsesPairingDeepLinkUris() {
+        val valid = PairingUriParser.parse("phonedeck://192.168.1.42:7742?pin=482910")
+        assertNotNull(valid)
+        assertEquals("192.168.1.42", valid!!.host)
+        assertEquals(7742, valid.port)
+        assertEquals("482910", valid.pin)
 
-        val appsJson = """{"v":1,"type":"app_list","payload":{"requestId":"a1","apps":[{"name":"Brave Browser","bundleId":"com.brave.Browser","isRunning":true,"isFrontmost":false}]}}"""
-        val apps = ProtocolCodec.decode(appsJson) as? IncomingMessage.AppList
-        assertNotNull(apps)
-        assertEquals("com.brave.Browser", apps!!.payload.apps[0].bundleId)
+        val usbNoPin = PairingUriParser.parse("phonedeck://127.0.0.1")
+        assertNotNull(usbNoPin)
+        assertEquals("127.0.0.1", usbNoPin!!.host)
+        assertEquals(7742, usbNoPin.port)
+        assertNull(usbNoPin.pin)
 
-        val screenJson = """{"v":1,"type":"screen_stream_status","payload":{"streaming":true,"width":1280,"height":832,"fps":18}}"""
-        val status = ProtocolCodec.decode(screenJson) as? IncomingMessage.ScreenStreamStatus
-        assertNotNull(status)
-        assertTrue(status!!.payload.streaming)
-        assertEquals(1280, status.payload.width)
+        assertNull(PairingUriParser.parse("https://example.com"))
+        assertNull(PairingUriParser.parse("not a uri"))
+    }
+
+    @Test
+    fun parsesBinaryScreenFrameHeader() {
+        val validPacket = of(
+            0x50, 0x44, 0x01, 0x00,
+            0x05, 0x00, // 1280
+            0x03, 0x40, // 832
+            0xFF.toByte(), 0xD8.toByte()
+        )
+        val header = ScreenFrameDecoder.parseHeader(validPacket)
+        assertNotNull(header)
+        assertEquals(1280, header!!.width)
+        assertEquals(832, header.height)
+
+        val badMagic = of(0x00, 0x44, 0x01, 0x00, 0x05, 0x00, 0x03, 0x40, 0x01)
+        assertNull(ScreenFrameDecoder.parseHeader(badMagic))
     }
 }

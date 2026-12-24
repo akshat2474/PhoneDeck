@@ -6,14 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.phonedeck.app.data.transport.DeckTransportManager
-import com.phonedeck.app.system.HapticEngine
+import androidx.activity.viewModels
 import com.phonedeck.app.ui.deck.DeckRoute
+import com.phonedeck.app.ui.deck.DeckViewModel
 import com.phonedeck.app.ui.theme.PhoneDeckTheme
 
 class MainActivity : ComponentActivity() {
-    private lateinit var transport: DeckTransportManager
-    private lateinit var haptics: HapticEngine
+    private val viewModel: DeckViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,15 +21,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
-        transport = DeckTransportManager(applicationContext)
-        haptics = HapticEngine(applicationContext)
-        handleShareIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             PhoneDeckTheme {
                 DeckRoute(
-                    transport = transport,
-                    haptics = haptics
+                    transport = viewModel.transport,
+                    haptics = viewModel.haptics
                 )
             }
         }
@@ -38,19 +35,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShareIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: return
-        if (sharedText.isNotEmpty()) {
-            transport.openSharedUrlOnMac(sharedText)
+    private fun handleIncomingIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.dataString ?: return
+                viewModel.transport.connectFromPairingUri(uri)
+            }
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim() ?: return
+                if (sharedText.isNotEmpty()) {
+                    viewModel.transport.openSharedUrlOnMac(sharedText)
+                }
+            }
         }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        transport.shutdown()
     }
 }

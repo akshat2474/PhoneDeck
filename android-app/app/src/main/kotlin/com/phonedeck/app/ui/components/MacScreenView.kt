@@ -72,6 +72,7 @@ fun MacScreenView(
     frameFlow: StateFlow<ScreenVideoFrame?>,
     streamStatus: ScreenStreamStatusPayload,
     onRetryStream: () -> Unit,
+    onSwitchDisplay: () -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -80,6 +81,7 @@ fun MacScreenView(
     var showKeyboardBar by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("") }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastPointerNorm by remember { mutableStateOf(0.5 to 0.5) }
 
     val frameShape = RoundedCornerShape(16.dp)
     Column(
@@ -100,6 +102,7 @@ fun MacScreenView(
                 frameState = frameState,
                 containerSize = containerSize,
                 dragMode = dragMode,
+                onPointerNormalized = { nx, ny -> lastPointerNorm = nx to ny },
                 onRemoteInput = onRemoteInput,
                 modifier = Modifier.fillMaxSize()
             )
@@ -156,6 +159,15 @@ fun MacScreenView(
                         )
                     )
                 }
+                val displayCount = streamStatus.displayCount ?: 1
+                if (displayCount > 1) {
+                    val activeIdx = (streamStatus.displayIndex ?: 0) + 1
+                    HudControl(
+                        label = "Display $activeIdx/$displayCount",
+                        active = false,
+                        onClick = onSwitchDisplay
+                    )
+                }
                 HudControl(
                     label = if (dragMode) "Drag" else "Touch",
                     active = dragMode,
@@ -164,7 +176,10 @@ fun MacScreenView(
                 HudControl(
                     label = "Right click",
                     active = false,
-                    onClick = { onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = 0.5, yNorm = 0.5)) }
+                    onClick = {
+                        val (nx, ny) = lastPointerNorm
+                        onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = nx, yNorm = ny))
+                    }
                 )
                 Box(
                     modifier = Modifier
@@ -206,6 +221,7 @@ private fun MacVideoSurface(
     frameState: State<ScreenVideoFrame?>,
     containerSize: IntSize,
     dragMode: Boolean,
+    onPointerNormalized: (Double, Double) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -225,6 +241,7 @@ private fun MacVideoSurface(
         val rect = computeVideoRect()
         val nx = ((pos.x - rect.left) / rect.width.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
         val ny = ((pos.y - rect.top) / rect.height.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
+        onPointerNormalized(nx, ny)
         return nx to ny
     }
 
