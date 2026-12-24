@@ -1,9 +1,11 @@
 package com.phonedeck.app
 
 import com.phonedeck.app.data.protocol.ActionInvokePayload
+import com.phonedeck.app.data.protocol.BrowserTabItem
 import com.phonedeck.app.data.protocol.IncomingMessage
 import com.phonedeck.app.data.protocol.ProtocolCodec
 import com.phonedeck.app.data.protocol.TelemetryPayload
+import com.phonedeck.app.data.transport.DeckTransportManager
 import com.phonedeck.app.data.transport.PairingUriParser
 import com.phonedeck.app.data.transport.ScreenFrameDecoder
 import com.phonedeck.app.data.transport.TelemetryFrame
@@ -198,5 +200,27 @@ class DeckProtocolTest {
             assertEquals(0.5, roundTripX, 0.01)
             assertEquals(ny, roundTripY, 0.01)
         }
+    }
+
+    @Test
+    fun appliesOptimisticBrowserTabOpsImmediately() {
+        val initial = listOf(
+            BrowserTabItem(1, 1, "Tab 1", "https://one.com", isActive = true),
+            BrowserTabItem(1, 2, "Tab 2", "https://two.com", isActive = false),
+            BrowserTabItem(1, 3, "Tab 3", "https://three.com", isActive = false)
+        )
+
+        val focused = DeckTransportManager.applyOptimisticTabOp(initial, "focus", 1, 2, null)
+        assertEquals(false, focused[0].isActive)
+        assertEquals(true, focused[1].isActive)
+
+        val closed = DeckTransportManager.applyOptimisticTabOp(initial, "close", 1, 2, null)
+        assertEquals(2, closed.size)
+        assertEquals(2, closed[1].tabIndex)
+        assertEquals("Tab 3", closed[1].title)
+
+        val updated = DeckTransportManager.applyOptimisticTabOp(initial, "update_url", 1, 3, "https://new.dev")
+        assertEquals("https://new.dev", updated[2].url)
+        assertEquals(true, updated[2].isActive)
     }
 }

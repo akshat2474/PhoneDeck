@@ -331,7 +331,8 @@ public actor WebSocketServer {
     private func handleBrowserTabOp(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<BrowserTabOpPayload>.self, from: data) else { return }
         let frontBundle = await delegate?.currentFrontBundleId() ?? ""
-        let res = await BrowserBridge.performTabOp(env.payload, frontBundleId: frontBundle)
+        let res = await BrowserBridge.performTabOpAndList(env.payload, frontBundleId: frontBundle)
+        send(WireEnvelope(type: .browserTabs, payload: BrowserTabsPayload(requestId: env.payload.requestId, browser: res.browser, tabs: res.tabs)), to: session)
         send(
             WireEnvelope(
                 type: .actionResult,
@@ -345,9 +346,6 @@ public actor WebSocketServer {
             ),
             to: session
         )
-        // Immediately push refreshed tab list back to phone
-        let (browser, tabs) = await BrowserBridge.listTabs(browser: res.browser, frontBundleId: frontBundle)
-        send(WireEnvelope(type: .browserTabs, payload: BrowserTabsPayload(requestId: env.payload.requestId, browser: browser, tabs: tabs)), to: session)
     }
 
     private func handleScreenStreamStart(_ data: Data, from session: ClientSession) async {

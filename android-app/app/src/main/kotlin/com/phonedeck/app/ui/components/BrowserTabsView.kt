@@ -199,7 +199,8 @@ fun BrowserTabsView(
                         onFocus = { onFocusTab(tab) },
                         onReload = { onReloadTab(tab) },
                         onEdit = { editingTab = tab },
-                        onClose = { onCloseTab(tab) }
+                        onClose = { onCloseTab(tab) },
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -250,7 +251,8 @@ private fun BrowserTabRow(
     onFocus: () -> Unit,
     onReload: () -> Unit,
     onEdit: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val host = remember(tab.url) {
         runCatching { Uri.parse(tab.url).host }.getOrNull()?.removePrefix("www.") ?: tab.url
@@ -258,7 +260,7 @@ private fun BrowserTabRow(
     val shape = RoundedCornerShape(8.dp)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(shape)

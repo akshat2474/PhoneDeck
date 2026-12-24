@@ -205,6 +205,7 @@ class DeckTransportManager(context: Context) {
     private var pendingPin: String? = null
     private var activeDisplayIndex: Int = 0
     private var activeWindowId: Long? = null
+    private var latestTabRequestId: String? = null
     private val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
     init {
@@ -314,7 +315,12 @@ class DeckTransportManager(context: Context) {
     }
 
     fun queryBrowserTabs(browser: String? = null) {
-        val req = QueryBrowserTabsPayload(requestId = UUID.randomUUID().toString(), browser = browser)
+        val reqId = UUID.randomUUID().toString()
+        latestTabRequestId = reqId
+        if (!browser.isNullOrBlank()) {
+            _deckState.update { it.copy(browserName = browser) }
+        }
+        val req = QueryBrowserTabsPayload(requestId = reqId, browser = browser)
         socket?.send(ProtocolCodec.encode("query_browser_tabs", req))
     }
 
@@ -325,8 +331,24 @@ class DeckTransportManager(context: Context) {
         url: String? = null,
         browser: String? = _deckState.value.browserName
     ) {
+        val reqId = UUID.randomUUID().toString()
+        latestTabRequestId = reqId
+
+        // Apply instant 0ms optimistic UI update so phone responds immediately on tap.
+        _deckState.update { state ->
+            state.copy(
+                browserTabs = applyOptimisticTabOp(
+                    tabs = state.browserTabs,
+                    op = op,
+                    windowIndex = windowIndex,
+                    tabIndex = tabIndex,
+                    url = url
+                )
+            )
+        }
+
         val req = BrowserTabOpPayload(
-            requestId = UUID.randomUUID().toString(),
+            requestId = reqId,
             browser = browser,
             op = op,
             windowIndex = windowIndex,
@@ -622,8 +644,13 @@ class DeckTransportManager(context: Context) {
             }
             is IncomingMessage.ActionResult -> handleActionResult(msg.payload)
             is IncomingMessage.PortList -> _deckState.update { it.copy(listeningPorts = msg.payload.ports) }
-            is IncomingMessage.BrowserTabs -> _deckState.update {
-                it.copy(browserName = msg.payload.browser, browserTabs = msg.payload.tabs)
+            is IncomingMessage.BrowserTabs -> {
+                val expectedId = latestTabRequestId
+                if (expectedId == null || msg.payload.requestId == expectedId) {
+                    _deckState.update {
+                        it.copy(browserName = msg.payload.browser, browserTabs = msg.payload.tabs)
+                    }
+                }
             }
             is IncomingMessage.ScreenStreamStatus -> {
                 msg.payload.displayIndex?.let { activeDisplayIndex = it }
@@ -750,5 +777,38 @@ class DeckTransportManager(context: Context) {
     companion object {
         const val USB_LOOPBACK_HOST = TokenStore.USB_LOOPBACK_HOST
         const val DEFAULT_PORT = TokenStore.DEFAULT_PORT
+
+        fun applyOptimisticTabOp(
+            tabs: List<BrowserTabItem>,
+            op: String,
+            windowIndex: Int,
+            tabIndex: Int,
+            url: String?
+        ): List<BrowserTabItem> = when (op) {
+            "focus" -> tabs.map { item ->
+                if (item.windowIndex == windowIndex) {
+                    item.copy(isActive = item.tabIndex == tabIndex)
+                } else {
+                    item
+                }
+            }
+            "close" -> tabs.mapNotNull { item ->
+                when {
+                    item.windowIndex == windowIndex && item.tabIndex == tabIndex -> null
+                    item.windowIndex == windowIndex && item.tabIndex > tabIndex -> item.copy(tabIndex = item.tabIndex - 1)
+                    else -> item
+                }
+            }
+            "update_url" -> tabs.map { item ->
+                if (item.windowIndex == windowIndex && item.tabIndex == tabIndex) {
+                    item.copy(url = url ?: item.url, isActive = true)
+                } else if (item.windowIndex == windowIndex) {
+                    item.copy(isActive = false)
+                } else {
+                    item
+                }
+            }
+            else -> tabs
+        }
     }
 }

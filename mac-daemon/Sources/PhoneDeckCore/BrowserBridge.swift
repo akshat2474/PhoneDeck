@@ -1,7 +1,56 @@
 import AppKit
 import Foundation
 
-/// Executes targeted browser actions and full tab management for Brave and Google Chrome via batch AppleScript.
+/// Serial thread-safe in-process NSAppleScript runner (avoids ~160ms `/usr/bin/osascript` spawn overhead per call).
+private final class AppleScriptEngine: @unchecked Sendable {
+    static let shared = AppleScriptEngine()
+    private let queue = DispatchQueue(label: "com.phonedeck.applescript", qos: .userInteractive)
+    private var compiledCache: [String: NSAppleScript] = [:]
+
+    func run(_ source: String, cacheKey: String? = nil) async -> (ok: Bool, output: String, error: String) {
+        await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: (false, "", "Engine unavailable"))
+                    return
+                }
+                let script: NSAppleScript?
+                if let key = cacheKey, let cached = self.compiledCache[key] {
+                    script = cached
+                } else {
+                    let created = NSAppleScript(source: source)
+                    var compileErr: NSDictionary?
+                    if let created, created.compileAndReturnError(&compileErr) {
+                        if let key = cacheKey {
+                            self.compiledCache[key] = created
+                        }
+                        script = created
+                    } else {
+                        let msg = (compileErr?[NSAppleScript.errorMessage] as? String) ?? "AppleScript compile error"
+                        continuation.resume(returning: (false, "", msg))
+                        return
+                    }
+                }
+
+                guard let compiled = script else {
+                    continuation.resume(returning: (false, "", "Invalid AppleScript"))
+                    return
+                }
+
+                var execErr: NSDictionary?
+                let result = compiled.executeAndReturnError(&execErr)
+                if let execErr {
+                    let msg = (execErr[NSAppleScript.errorMessage] as? String) ?? "AppleScript execution failed"
+                    continuation.resume(returning: (false, "", msg))
+                } else {
+                    continuation.resume(returning: (true, result.stringValue ?? "", ""))
+                }
+            }
+        }
+    }
+}
+
+/// Executes targeted browser actions and fast single-call tab management for Brave and Google Chrome.
 public enum BrowserBridge {
     private static let browserAppNames: [String: String] = [
         "com.brave.browser": "Brave Browser",
@@ -24,22 +73,10 @@ public enum BrowserBridge {
         }
         let script = """
         tell application "\(targetApp)"
-            set out to ""
-            set winCount to count of windows
-            repeat with wIdx from 1 to winCount
-                set w to window wIdx
-                set actIdx to active tab index of w
-                set titles to title of every tab of w
-                set urls to URL of every tab of w
-                set tabCount to count of titles
-                repeat with tIdx from 1 to tabCount
-                    set out to out & wIdx & "\t" & tIdx & "\t" & (tIdx = actIdx) & "\t" & (item tIdx of titles) & "\t" & (item tIdx of urls) & linefeed
-                end repeat
-            end repeat
-            return out
+        \(tabListBlock())
         end tell
         """
-        let res = await runOsascript(script)
+        let res = await runAppleScript(script, cacheKey: "list:\(targetApp)")
         guard res.ok else { return (targetApp, []) }
         return (targetApp, parseTabLines(res.output))
     }
@@ -61,16 +98,32 @@ public enum BrowserBridge {
         }
     }
 
-    public static func performTabOp(_ op: BrowserTabOpPayload, frontBundleId: String) async -> (ok: Bool, message: String, browser: String) {
+    /// Runs the requested tab operation AND returns the refreshed tab list in ONE single in-process AppleScript call.
+    public static func performTabOpAndList(
+        _ op: BrowserTabOpPayload,
+        frontBundleId: String
+    ) async -> (ok: Bool, message: String, browser: String, tabs: [BrowserTabItem]) {
         let targetApp = resolveBrowserAppName(explicit: op.browser, frontBundleId: frontBundleId)
-        guard let script = buildTabOpScript(targetApp: targetApp, op: op) else {
-            return (false, "Unsupported tab op: \(op.op)", targetApp)
+        guard let opBody = buildTabOpBody(op: op) else {
+            return (false, "Unsupported tab op: \(op.op)", targetApp, [])
         }
-        let res = await runOsascript(script)
+        let combinedScript = """
+        tell application "\(targetApp)"
+        \(opBody)
+        \(tabListBlock())
+        end tell
+        """
+        let res = await runAppleScript(combinedScript)
         if res.ok {
-            return (true, describeTabOpSuccess(op: op, targetApp: targetApp), targetApp)
+            return (true, describeTabOpSuccess(op: op, targetApp: targetApp), targetApp, parseTabLines(res.output))
         }
-        return (false, truncate(res.error.isEmpty ? "Tab action failed" : res.error, maxLen: 64), targetApp)
+        let fallbackTabs = (await listTabs(browser: targetApp, frontBundleId: frontBundleId)).tabs
+        return (false, truncate(res.error.isEmpty ? "Tab action failed" : res.error, maxLen: 64), targetApp, fallbackTabs)
+    }
+
+    public static func performTabOp(_ op: BrowserTabOpPayload, frontBundleId: String) async -> (ok: Bool, message: String, browser: String) {
+        let res = await performTabOpAndList(op, frontBundleId: frontBundleId)
+        return (res.ok, res.message, res.browser)
     }
 
     public static func copyActiveTabURL(frontBundleId: String) async -> (ok: Bool, message: String) {
@@ -82,7 +135,7 @@ public enum BrowserBridge {
             end if
         end tell
         """
-        let result = await runOsascript(script)
+        let result = await runAppleScript(script, cacheKey: "copyUrl:\(targetApp)")
         let url = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.ok, !url.isEmpty else {
             return (false, result.error.isEmpty ? "No active tab in \(targetApp)" : result.error)
@@ -114,7 +167,7 @@ public enum BrowserBridge {
         end tell
         return "NOT_FOUND"
         """
-        let result = await runOsascript(script)
+        let result = await runAppleScript(script, cacheKey: "mute:\(targetApp)")
         let label = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         if result.ok, label != "NOT_FOUND", !label.isEmpty {
             let nowMuted = label.hasPrefix("Mute")
@@ -127,7 +180,7 @@ public enum BrowserBridge {
     }
 
     public static func runRawAppleScript(_ source: String) async -> (ok: Bool, message: String) {
-        let result = await runOsascript(source)
+        let result = await runAppleScript(source)
         if result.ok {
             let msg = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             return (true, msg.isEmpty ? "Executed AppleScript" : truncate(msg, maxLen: 48))
@@ -146,49 +199,60 @@ public enum BrowserBridge {
         return "https://search.brave.com/search?q=\(encoded)"
     }
 
-    private static func buildTabOpScript(targetApp: String, op: BrowserTabOpPayload) -> String? {
+    private static func tabListBlock() -> String {
+        """
+            set outLines to {}
+            set winCount to count of windows
+            repeat with wIdx from 1 to winCount
+                set w to window wIdx
+                set actIdx to active tab index of w
+                set titles to title of every tab of w
+                set urls to URL of every tab of w
+                set tabCount to count of titles
+                repeat with tIdx from 1 to tabCount
+                    set end of outLines to (wIdx as text) & "\t" & (tIdx as text) & "\t" & ((tIdx = actIdx) as text) & "\t" & (item tIdx of titles) & "\t" & (item tIdx of urls)
+                end repeat
+            end repeat
+            set AppleScript's text item delimiters to linefeed
+            set joined to outLines as text
+            set AppleScript's text item delimiters to ""
+            return joined
+        """
+    }
+
+    private static func buildTabOpBody(op: BrowserTabOpPayload) -> String? {
         let w = max(1, op.windowIndex)
         let t = max(1, op.tabIndex)
         switch op.op {
         case "focus":
             return """
-            tell application "\(targetApp)"
                 activate
                 set active tab index of window \(w) to \(t)
                 set index of window \(w) to 1
-            end tell
             """
         case "close":
             return """
-            tell application "\(targetApp)"
                 close tab \(t) of window \(w)
-            end tell
             """
         case "reload":
             return """
-            tell application "\(targetApp)"
                 reload tab \(t) of window \(w)
-            end tell
             """
         case "update_url":
             let safeUrl = escapeAppleScriptString(normalizeUserURL(op.url ?? ""))
             return """
-            tell application "\(targetApp)"
                 activate
                 set URL of tab \(t) of window \(w) to "\(safeUrl)"
                 set active tab index of window \(w) to \(t)
-            end tell
             """
         case "new_tab":
             let safeUrl = escapeAppleScriptString(normalizeUserURL(op.url ?? ""))
             return """
-            tell application "\(targetApp)"
                 activate
                 if (count of windows) = 0 then make new window
                 tell front window
-                    set newTab to make new tab with properties {URL:"\(safeUrl)"}
+                    make new tab with properties {URL:"\(safeUrl)"}
                 end tell
-            end tell
             """
         default:
             return nil
@@ -231,8 +295,8 @@ public enum BrowserBridge {
             .replacingOccurrences(of: "\"", with: "\\\"")
     }
 
-    private static func runOsascript(_ script: String) async -> (ok: Bool, output: String, error: String) {
-        await ProcessRunner.run(executable: "/usr/bin/osascript", arguments: ["-e", script])
+    private static func runAppleScript(_ script: String, cacheKey: String? = nil) async -> (ok: Bool, output: String, error: String) {
+        await AppleScriptEngine.shared.run(script, cacheKey: cacheKey)
     }
 
     private static func truncate(_ value: String, maxLen: Int) -> String {
