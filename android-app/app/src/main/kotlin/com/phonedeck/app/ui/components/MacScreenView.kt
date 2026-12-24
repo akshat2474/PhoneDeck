@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -50,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,25 +91,23 @@ import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import com.phonedeck.app.ui.theme.DeckMotion
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 enum class ScreenPointerMode(val label: String) {
-    TOUCH("Touch"),
+    CLICK("Click"),
     SCROLL("Scroll"),
     DRAG("Drag")
 }
 
 /**
- * Ultra-low-latency 60/120fps Mac display & per-app window viewport:
- * - Hardware MediaCodec on TextureView supporting smooth 120Hz pinch-to-zoom, pan, and Fill presets
- * - Dedicated 1-finger Scroll mode (plus Touch and Drag) working cleanly at any zoom level
- * - Zero-delay tap-on-up click injection
- * - IME-aware keyboard auto-centering: shifts any tapped Mac textbox into the center of the visible
- *   frame above the keyboard, then smoothly shifts back to normal when typing finishes.
+ * Landscape-only 1x 60/120fps Mac display & per-app window viewport:
+ * - Always-visible compact top control bar (Deck, App/Window, Hz, Click/Scroll/Drag, R-Click, Keyboard)
+ * - Zero-delay tap-on-up click injection + dedicated 1-finger Scroll mode
+ * - Smooth 1x vertical shift centering any tapped Mac textbox between the top bar and floating keyboard,
+ *   returning smoothly to panY = 0 when done.
  */
 @Composable
 fun MacScreenView(
@@ -122,15 +118,13 @@ fun MacScreenView(
     textInputFocus: TextInputFocusEvent,
     macWindows: List<MacWindowItem>,
     macApps: List<MacAppItem>,
-    isFullScreenLandscape: Boolean,
     onRetryStream: () -> Unit,
     onToggleFps: () -> Unit,
     onSwitchDisplay: () -> Unit,
     onRefreshWindows: () -> Unit,
     onSelectWindow: (Long?) -> Unit,
     onLaunchAppInScreen: (MacAppItem) -> Unit,
-    onToggleOrientation: () -> Unit,
-    onExitFullScreen: () -> Unit,
+    onExitToDeck: () -> Unit,
     onAttachSurface: (Surface) -> Unit,
     onDetachSurface: (Surface) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
@@ -142,19 +136,15 @@ fun MacScreenView(
     val inputFocusRequester = remember { FocusRequester() }
     val density = LocalDensity.current
 
-    var pointerMode by remember { mutableStateOf(ScreenPointerMode.TOUCH) }
+    var pointerMode by remember { mutableStateOf(ScreenPointerMode.CLICK) }
     var showKeyboardBar by remember { mutableStateOf(false) }
     var showWindowSwitcher by remember { mutableStateOf(false) }
     var focusTriggerCount by remember { mutableIntStateOf(0) }
     var textDraft by remember { mutableStateOf("") }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var lastPointerNorm by remember { mutableStateOf(0.5 to 0.5) }
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
     var keyboardBarHeightPx by remember { mutableIntStateOf(0) }
-
-    // Normal user-controlled viewport transform (defaults to 1.25x for readable text on phone).
-    var userZoom by remember { mutableFloatStateOf(1.25f) }
-    var userPanX by remember { mutableFloatStateOf(0f) }
-    var userPanY by remember { mutableFloatStateOf(0f) }
 
     val stats = statsState.value
     val jpegFrame = frameState.value
@@ -173,12 +163,10 @@ fun MacScreenView(
     val hasActiveVideo = stats.hasVideo || jpegFrame != null
     val useH264Surface = (streamStatus.codec ?: "h264") == "h264"
 
-    // Live IME height in px so we know the exact visible strip above the keyboard + floating bar.
     val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val fallbackBarPx = with(density) { (if (isFullScreenLandscape) 46.dp else 88.dp).toPx() }
-    val activeBarPx = if (keyboardBarHeightPx > 0) keyboardBarHeightPx.toFloat() else fallbackBarPx
+    val activeTopBarPx = if (topBarHeightPx > 0) topBarHeightPx.toFloat() else with(density) { 42.dp.toPx() }
+    val activeKeyBarPx = if (keyboardBarHeightPx > 0) keyboardBarHeightPx.toFloat() else with(density) { 44.dp.toPx() }
 
-    // Track whether the user dismissed the system keyboard manually via Android's back/down key.
     var sawImeOpen by remember { mutableStateOf(false) }
     LaunchedEffect(imeBottomPx, showKeyboardBar) {
         if (showKeyboardBar && imeBottomPx > 100) {
@@ -217,87 +205,39 @@ fun MacScreenView(
         sawImeOpen = false
     }
 
-    // Compute active target transform:
-    // - While typing: center the tapped Mac textbox cleanly in the visible strip above the keyboard!
-    // - When done: automatically shift smoothly back to the user's normal (userZoom, userPanX, userPanY)!
-    val isKeyboardViewportActive = showKeyboardBar && containerSize.width > 0 && containerSize.height > 0
-    val targetTransform = if (isKeyboardViewportActive) {
-        val estimatedImePx = if (imeBottomPx > 0) {
-            imeBottomPx.toFloat()
-        } else {
-            containerSize.height * (if (isFullScreenLandscape) 0.56f else 0.36f)
-        }
+    // Pure 1x vertical shift when typing; returns smoothly to 0f when done.
+    val targetPanY = if (showKeyboardBar && containerSize.width > 0 && containerSize.height > 0) {
+        val estimatedImePx = if (imeBottomPx > 0) imeBottomPx.toFloat() else containerSize.height * 0.56f
         ScreenViewportMath.computeKeyboardFocusTransform(
-            targetNormX = lastPointerNorm.first,
             targetNormY = lastPointerNorm.second,
             containerWidth = containerSize.width.toFloat(),
             containerHeight = containerSize.height.toFloat(),
             videoWidth = videoWidth,
             videoHeight = videoHeight,
-            keyboardCoveredBottomPx = estimatedImePx + activeBarPx,
-            currentZoom = userZoom
-        )
+            topBarPx = activeTopBarPx,
+            keyboardCoveredBottomPx = estimatedImePx + activeKeyBarPx
+        ).panY
     } else {
-        ViewportTransform(zoom = userZoom, panX = userPanX, panY = userPanY)
+        0f
     }
 
-    val animSpec = tween<Float>(durationMillis = DeckMotion.StandardMs, easing = DeckMotion.EaseOut)
-    val effectiveZoom by animateFloatAsState(
-        targetValue = targetTransform.zoom,
-        animationSpec = animSpec,
-        label = "screen_zoom"
-    )
-    val effectivePanX by animateFloatAsState(
-        targetValue = targetTransform.panX,
-        animationSpec = animSpec,
-        label = "screen_pan_x"
-    )
     val effectivePanY by animateFloatAsState(
-        targetValue = targetTransform.panY,
-        animationSpec = animSpec,
+        targetValue = targetPanY,
+        animationSpec = tween(durationMillis = DeckMotion.StandardMs, easing = DeckMotion.EaseOut),
         label = "screen_pan_y"
     )
-
-    fun applyUserZoom(newScale: Float) {
-        val clamped = newScale.coerceIn(1.0f, 3.5f)
-        userZoom = clamped
-        if (clamped <= 1.02f) {
-            userPanX = 0f
-            userPanY = 0f
-        } else {
-            val (cx, cy) = ScreenViewportMath.clampPan(
-                scale = clamped,
-                panX = userPanX,
-                panY = userPanY,
-                containerWidth = containerSize.width.toFloat(),
-                containerHeight = containerSize.height.toFloat()
-            )
-            userPanX = cx
-            userPanY = cy
-        }
-    }
-
-    val frameShape = if (isFullScreenLandscape) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
-    val frameBorder = if (isFullScreenLandscape) Color.Transparent else DeckColors.Hairline
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .clip(frameShape)
             .background(Color.Black)
-            .border(if (isFullScreenLandscape) 0.dp else 1.dp, frameBorder, frameShape)
             .onSizeChanged { containerSize = it }
     ) {
-        // Video layer — smoothly shifts upward when typing, and glides back to normal when done!
+        // 1x hardware video layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = effectiveZoom
-                    scaleY = effectiveZoom
-                    translationX = effectivePanX
-                    translationY = effectivePanY
-                },
+                .graphicsLayer { translationY = effectivePanY },
             contentAlignment = Alignment.Center
         ) {
             if (useH264Surface) {
@@ -342,25 +282,8 @@ fun MacScreenView(
             videoWidth = videoWidth,
             videoHeight = videoHeight,
             containerSize = containerSize,
-            zoomScale = effectiveZoom,
-            panX = effectivePanX,
             panY = effectivePanY,
             pointerMode = pointerMode,
-            onPinchAndPan = { zoomFactor, deltaX, deltaY ->
-                if (!showKeyboardBar) {
-                    val nextScale = (userZoom * zoomFactor).coerceIn(1.0f, 3.5f)
-                    val (cx, cy) = ScreenViewportMath.clampPan(
-                        scale = nextScale,
-                        panX = userPanX + deltaX,
-                        panY = userPanY + deltaY,
-                        containerWidth = containerSize.width.toFloat(),
-                        containerHeight = containerSize.height.toFloat()
-                    )
-                    userZoom = nextScale
-                    userPanX = if (nextScale <= 1.02f) 0f else cx
-                    userPanY = if (nextScale <= 1.02f) 0f else cy
-                }
-            },
             onPointerNormalized = { nx, ny -> lastPointerNorm = nx to ny },
             onRemoteInput = onRemoteInput,
             modifier = Modifier.fillMaxSize()
@@ -395,68 +318,56 @@ fun MacScreenView(
             }
         }
 
-        if (!(showKeyboardBar && isFullScreenLandscape)) {
-            val activeSourceLabel = streamStatus.windowTitle
-                ?.takeIf { it.isNotBlank() }
-                ?.take(12)
-                ?: "Full"
+        // Always-visible top HUD bar (Deck, App/Window, Hz, Click/Scroll/Drag, R-Click, Keyboard)
+        val activeSourceLabel = streamStatus.windowTitle
+            ?.takeIf { it.isNotBlank() }
+            ?.take(14)
+            ?: "App / Full"
 
-            ScreenFloatingHud(
-                hasActiveVideo = hasActiveVideo,
-                liveFps = if (stats.hasVideo) stats.fps else (jpegFrame?.fps ?: 0),
-                preferredFps = preferredFps,
-                zoomScale = userZoom,
-                sourceLabel = activeSourceLabel,
-                streamStatus = streamStatus,
-                pointerMode = pointerMode,
-                showKeyboardBar = showKeyboardBar,
-                isFullScreenLandscape = isFullScreenLandscape,
-                onOpenWindowSwitcher = {
-                    onRefreshWindows()
-                    showWindowSwitcher = true
-                },
-                onCycleZoom = {
-                    val next = when {
-                        userZoom < 1.15f -> 1.35f
-                        userZoom < 1.85f -> 2.0f
-                        else -> 1.0f
-                    }
-                    applyUserZoom(next)
-                },
-                onToggleFps = onToggleFps,
-                onSwitchDisplay = onSwitchDisplay,
-                onCyclePointerMode = {
-                    pointerMode = when (pointerMode) {
-                        ScreenPointerMode.TOUCH -> ScreenPointerMode.SCROLL
-                        ScreenPointerMode.SCROLL -> ScreenPointerMode.DRAG
-                        ScreenPointerMode.DRAG -> ScreenPointerMode.TOUCH
-                    }
-                },
-                onRightClick = {
-                    val (nx, ny) = lastPointerNorm
-                    onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = nx, yNorm = ny))
-                },
-                onToggleKeyboard = {
-                    if (showKeyboardBar) {
-                        dismissKeyboardAndRestore()
-                    } else {
-                        showKeyboardBar = true
-                        focusTriggerCount++
-                    }
-                },
-                onToggleOrientation = onToggleOrientation,
-                onExitFullScreen = onExitFullScreen,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-            )
-        }
+        ScreenFloatingHud(
+            hasActiveVideo = hasActiveVideo,
+            liveFps = if (stats.hasVideo) stats.fps else (jpegFrame?.fps ?: 0),
+            preferredFps = preferredFps,
+            sourceLabel = activeSourceLabel,
+            streamStatus = streamStatus,
+            pointerMode = pointerMode,
+            showKeyboardBar = showKeyboardBar,
+            onExitToDeck = onExitToDeck,
+            onOpenWindowSwitcher = {
+                onRefreshWindows()
+                showWindowSwitcher = true
+            },
+            onToggleFps = onToggleFps,
+            onSwitchDisplay = onSwitchDisplay,
+            onCyclePointerMode = {
+                pointerMode = when (pointerMode) {
+                    ScreenPointerMode.CLICK -> ScreenPointerMode.SCROLL
+                    ScreenPointerMode.SCROLL -> ScreenPointerMode.DRAG
+                    ScreenPointerMode.DRAG -> ScreenPointerMode.CLICK
+                }
+            },
+            onRightClick = {
+                val (nx, ny) = lastPointerNorm
+                onRemoteInput(RemoteInputPayload(kind = "right_click", xNorm = nx, yNorm = ny))
+            },
+            onToggleKeyboard = {
+                if (showKeyboardBar) {
+                    dismissKeyboardAndRestore()
+                } else {
+                    showKeyboardBar = true
+                    focusTriggerCount++
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 6.dp)
+                .onSizeChanged { topBarHeightPx = it.height + with(density) { 10.dp.roundToPx() } }
+        )
 
         if (showKeyboardBar) {
             FloatingKeyboardBar(
                 textDraft = textDraft,
                 placeholder = textInputFocus.hint?.takeIf { it.isNotBlank() } ?: "Type to Mac",
-                compactLandscape = isFullScreenLandscape,
                 focusRequester = inputFocusRequester,
                 onTextChange = { textDraft = it },
                 onSendTextOnly = {
@@ -514,35 +425,29 @@ private fun ScreenFloatingHud(
     hasActiveVideo: Boolean,
     liveFps: Int,
     preferredFps: Int,
-    zoomScale: Float,
     sourceLabel: String,
     streamStatus: ScreenStreamStatusPayload,
     pointerMode: ScreenPointerMode,
     showKeyboardBar: Boolean,
-    isFullScreenLandscape: Boolean,
+    onExitToDeck: () -> Unit,
     onOpenWindowSwitcher: () -> Unit,
-    onCycleZoom: () -> Unit,
     onToggleFps: () -> Unit,
     onSwitchDisplay: () -> Unit,
     onCyclePointerMode: () -> Unit,
     onRightClick: () -> Unit,
     onToggleKeyboard: () -> Unit,
-    onToggleOrientation: () -> Unit,
-    onExitFullScreen: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(DeckColors.Canvas.copy(alpha = 0.80f))
+            .background(DeckColors.Canvas.copy(alpha = 0.84f))
             .border(1.dp, DeckColors.Hairline, RoundedCornerShape(10.dp))
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isFullScreenLandscape) {
-            HudControl(label = "Deck", active = false, onClick = onExitFullScreen)
-        }
+        HudControl(label = "Deck", active = false, onClick = onExitToDeck)
         HudControl(
             label = sourceLabel,
             active = streamStatus.windowId != null,
@@ -560,11 +465,6 @@ private fun ScreenFloatingHud(
             )
         }
         HudControl(
-            label = "${String.format("%.1f", zoomScale)}×",
-            active = zoomScale > 1.05f,
-            onClick = onCycleZoom
-        )
-        HudControl(
             label = "${preferredFps}Hz",
             active = preferredFps >= 120,
             onClick = onToggleFps
@@ -580,7 +480,7 @@ private fun ScreenFloatingHud(
         }
         HudControl(
             label = pointerMode.label,
-            active = pointerMode != ScreenPointerMode.TOUCH,
+            active = pointerMode != ScreenPointerMode.CLICK,
             onClick = onCyclePointerMode
         )
         HudControl(
@@ -593,14 +493,6 @@ private fun ScreenFloatingHud(
                 imageVector = Icons.Rounded.Keyboard,
                 contentDescription = "Keyboard",
                 tint = if (showKeyboardBar) DeckColors.Canvas else DeckColors.InkSecondary,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        HudIconButton(active = false, onClick = onToggleOrientation) {
-            Icon(
-                imageVector = Icons.Rounded.ScreenRotation,
-                contentDescription = "Rotate screen",
-                tint = DeckColors.InkSecondary,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -625,13 +517,6 @@ private fun HudIconButton(
     }
 }
 
-/**
- * Single-pass zero-lag gesture handler supporting Touch, Scroll, and Drag modes:
- * - Immediate click on finger-up (<2ms, zero 300ms double-tap delay)
- * - In SCROLL mode: 1-finger swipe scrolls the Mac smoothly at 120Hz at any zoom level (taps still click!)
- * - In TOUCH mode: 1-finger drag moves Mac cursor; 2-finger pinch zooms/pans (or scrolls at 1x)
- * - In DRAG mode: 1-finger drag holds left mouse button down.
- */
 @Composable
 private fun MacVideoGestureOverlay(
     frameState: State<ScreenVideoFrame?>,
@@ -639,11 +524,8 @@ private fun MacVideoGestureOverlay(
     videoWidth: Int,
     videoHeight: Int,
     containerSize: IntSize,
-    zoomScale: Float,
-    panX: Float,
     panY: Float,
     pointerMode: ScreenPointerMode,
-    onPinchAndPan: (zoomFactor: Float, dx: Float, dy: Float) -> Unit,
     onPointerNormalized: (Double, Double) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit,
     modifier: Modifier = Modifier
@@ -656,8 +538,6 @@ private fun MacVideoGestureOverlay(
             containerHeight = containerSize.height.toFloat(),
             videoWidth = videoWidth,
             videoHeight = videoHeight,
-            zoom = zoomScale,
-            panX = panX,
             panY = panY
         )
         onPointerNormalized(nx, ny)
@@ -669,11 +549,10 @@ private fun MacVideoGestureOverlay(
 
     Canvas(
         modifier = modifier
-            .pointerInput(pointerMode, containerSize, videoWidth, videoHeight, zoomScale, panX, panY) {
+            .pointerInput(pointerMode, containerSize, videoWidth, videoHeight, panY) {
                 awaitEachGesture {
                     handleZeroLagGesture(
                         pointerMode = pointerMode,
-                        zoomScale = zoomScale,
                         lastTapTimeMs = lastTapTimeMs,
                         lastTapPos = lastTapPos,
                         onRecordTap = { t, p ->
@@ -681,7 +560,6 @@ private fun MacVideoGestureOverlay(
                             lastTapPos = p
                         },
                         toNormalized = ::toNormalized,
-                        onPinchAndPan = onPinchAndPan,
                         onRemoteInput = onRemoteInput
                     )
                 }
@@ -693,7 +571,7 @@ private fun MacVideoGestureOverlay(
         val dstW = (frame.width * scale).roundToInt().coerceAtLeast(1)
         val dstH = (frame.height * scale).roundToInt().coerceAtLeast(1)
         val dstLeft = ((size.width - dstW) / 2f).roundToInt()
-        val dstTop = ((size.height - dstH) / 2f).roundToInt()
+        val dstTop = ((size.height - dstH) / 2f + panY).roundToInt()
         drawImage(
             image = frame.bitmap,
             dstOffset = IntOffset(dstLeft, dstTop),
@@ -704,12 +582,10 @@ private fun MacVideoGestureOverlay(
 
 private suspend fun AwaitPointerEventScope.handleZeroLagGesture(
     pointerMode: ScreenPointerMode,
-    zoomScale: Float,
     lastTapTimeMs: Long,
     lastTapPos: Offset,
     onRecordTap: (Long, Offset) -> Unit,
     toNormalized: (Offset) -> Pair<Double, Double>,
-    onPinchAndPan: (zoomFactor: Float, dx: Float, dy: Float) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit
 ) {
     val firstDown = awaitFirstDown(requireUnconsumed = false)
@@ -720,13 +596,11 @@ private suspend fun AwaitPointerEventScope.handleZeroLagGesture(
     var usedMultiTouch = false
     var lastEventSentMs = 0L
     var lastMultiCenter: Offset? = null
-    var lastMultiSpan: Float? = null
 
     if (pointerMode == ScreenPointerMode.DRAG) {
         val (nx, ny) = toNormalized(downPos)
         onRemoteInput(RemoteInputPayload(kind = "mouse_down", xNorm = nx, yNorm = ny))
     } else if (pointerMode == ScreenPointerMode.SCROLL) {
-        // Position cursor under finger so macOS scrolls the window/pane the user is touching
         val (nx, ny) = toNormalized(downPos)
         onRemoteInput(RemoteInputPayload(kind = "move", xNorm = nx, yNorm = ny))
     }
@@ -737,16 +611,7 @@ private suspend fun AwaitPointerEventScope.handleZeroLagGesture(
 
         if (pressed.size >= 2) {
             usedMultiTouch = true
-            val (nextCenter, nextSpan) = handleTwoFingerPinchOrScroll(
-                pressed = pressed,
-                previousCenter = lastMultiCenter,
-                previousSpan = lastMultiSpan,
-                zoomScale = zoomScale,
-                onPinchAndPan = onPinchAndPan,
-                onRemoteInput = onRemoteInput
-            )
-            lastMultiCenter = nextCenter
-            lastMultiSpan = nextSpan
+            lastMultiCenter = handleTwoFingerScroll(pressed, lastMultiCenter, onRemoteInput)
         } else if (!usedMultiTouch) {
             val change = pressed.first()
             val pos = change.position
@@ -778,7 +643,7 @@ private suspend fun AwaitPointerEventScope.handleZeroLagGesture(
                     }
                     change.consume()
                 }
-                ScreenPointerMode.TOUCH -> {
+                ScreenPointerMode.CLICK -> {
                     if (delta.getDistance() > 5f && now - lastEventSentMs >= 8L) {
                         val (nx, ny) = toNormalized(pos)
                         onRemoteInput(RemoteInputPayload(kind = "move", xNorm = nx, yNorm = ny))
@@ -813,33 +678,24 @@ private suspend fun AwaitPointerEventScope.handleZeroLagGesture(
     onRemoteInput(RemoteInputPayload(kind = kind, xNorm = nx, yNorm = ny))
 }
 
-private fun handleTwoFingerPinchOrScroll(
+private fun handleTwoFingerScroll(
     pressed: List<PointerInputChange>,
     previousCenter: Offset?,
-    previousSpan: Float?,
-    zoomScale: Float,
-    onPinchAndPan: (zoomFactor: Float, dx: Float, dy: Float) -> Unit,
     onRemoteInput: (RemoteInputPayload) -> Unit
-): Pair<Offset, Float> {
-    val p0 = pressed[0].position
-    val p1 = pressed[1].position
-    val center = Offset((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
-    val span = hypot((p0.x - p1.x).toDouble(), (p0.y - p1.y).toDouble()).toFloat().coerceAtLeast(1f)
-
-    if (previousCenter != null && previousSpan != null) {
-        val dx = center.x - previousCenter.x
-        val dy = center.y - previousCenter.y
-        val spanRatio = span / previousSpan
-        val isPinching = abs(spanRatio - 1f) > 0.015f
-
-        if (isPinching || zoomScale > 1.05f) {
-            onPinchAndPan(if (isPinching) spanRatio else 1f, dx, dy)
-        } else if (abs(dx) > 1.0f || abs(dy) > 1.0f) {
-            onRemoteInput(RemoteInputPayload(kind = "scroll", dx = dx * 1.5, dy = dy * 1.5))
+): Offset {
+    val center = Offset(
+        pressed.map { it.position.x }.average().toFloat(),
+        pressed.map { it.position.y }.average().toFloat()
+    )
+    previousCenter?.let { prev ->
+        val dx = (center.x - prev.x) * 1.6
+        val dy = (center.y - prev.y) * 1.6
+        if (abs(dx) > 1.0f || abs(dy) > 1.0f) {
+            onRemoteInput(RemoteInputPayload(kind = "scroll", dx = dx, dy = dy))
         }
     }
     pressed.forEach { it.consume() }
-    return center to span
+    return center
 }
 
 @Composable
@@ -864,7 +720,6 @@ private fun HudControl(label: String, active: Boolean, onClick: () -> Unit) {
 private fun FloatingKeyboardBar(
     textDraft: String,
     placeholder: String,
-    compactLandscape: Boolean,
     focusRequester: FocusRequester,
     onTextChange: (String) -> Unit,
     onSendTextOnly: () -> Unit,
@@ -873,103 +728,58 @@ private fun FloatingKeyboardBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    Row(
         modifier = modifier
             .background(DeckColors.Surface.copy(alpha = 0.92f))
             .border(1.dp, DeckColors.Hairline)
-            .padding(horizontal = 10.dp, vertical = if (compactLandscape) 5.dp else 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(DeckColors.SurfaceRecessed)
+                .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(DeckColors.SurfaceRecessed)
-                    .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (textDraft.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        color = DeckColors.InkMuted,
-                        fontFamily = DeckFonts.Interface,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                BasicTextField(
-                    value = textDraft,
-                    onValueChange = onTextChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = DeckColors.InkPrimary,
-                        fontFamily = DeckFonts.Interface,
-                        fontSize = 13.sp
-                    ),
-                    cursorBrush = SolidColor(DeckColors.Ember),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSendAndDone() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
+            if (textDraft.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            HudControl(label = "Type", active = false, onClick = onSendTextOnly)
-            HudControl(label = "⌫", active = false, onClick = { onSendKey("delete", emptyList()) })
-            HudControl(label = "↵", active = true, onClick = onSendAndDone)
-            if (compactLandscape) {
-                HudControl(label = "Esc", active = false, onClick = { onSendKey("escape", emptyList()) })
-            }
-            HudIconButton(active = false, onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close keyboard", tint = DeckColors.InkSecondary, modifier = Modifier.size(14.dp))
-            }
+            BasicTextField(
+                value = textDraft,
+                onValueChange = onTextChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 13.sp
+                ),
+                cursorBrush = SolidColor(DeckColors.Ember),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSendAndDone() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+            )
         }
-
-        if (!compactLandscape) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                QuickKeycap("Esc", Modifier.weight(1f)) { onSendKey("escape", emptyList()) }
-                QuickKeycap("⌘Space", Modifier.weight(1.3f)) { onSendKey("space", listOf("cmd")) }
-                QuickKeycap("⌘Tab", Modifier.weight(1f)) { onSendKey("tab", listOf("cmd")) }
-                QuickKeycap("⌘C", Modifier.weight(0.9f)) { onSendKey("c", listOf("cmd")) }
-                QuickKeycap("⌘V", Modifier.weight(0.9f)) { onSendKey("v", listOf("cmd")) }
-                QuickKeycap("⌘W", Modifier.weight(0.9f)) { onSendKey("w", listOf("cmd")) }
-                QuickKeycap("⌫", Modifier.weight(0.9f)) { onSendKey("delete", emptyList()) }
-                QuickKeycap("↵", Modifier.weight(0.9f)) { onSendAndDone() }
-            }
+        HudControl(label = "Type", active = false, onClick = onSendTextOnly)
+        HudControl(label = "⌫", active = false, onClick = { onSendKey("delete", emptyList()) })
+        HudControl(label = "↵", active = true, onClick = onSendAndDone)
+        HudControl(label = "Esc", active = false, onClick = { onSendKey("escape", emptyList()) })
+        HudIconButton(active = false, onClick = onClose) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close keyboard", tint = DeckColors.InkSecondary, modifier = Modifier.size(14.dp))
         }
-    }
-}
-
-@Composable
-private fun QuickKeycap(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        modifier = modifier
-            .height(30.dp)
-            .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = DeckColors.InkSecondary,
-            fontFamily = DeckFonts.Mono,
-            fontWeight = FontWeight.Normal,
-            fontSize = 11.sp
-        )
     }
 }
 
@@ -997,13 +807,13 @@ private fun ScreenWindowSwitcherDialog(
         val shape = RoundedCornerShape(16.dp)
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .heightIn(max = 360.dp)
+                .fillMaxWidth(0.76f)
+                .heightIn(max = 310.dp)
                 .clip(shape)
                 .background(DeckColors.Surface)
                 .border(1.dp, DeckColors.HairlineStrong, shape)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

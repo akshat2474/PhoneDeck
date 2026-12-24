@@ -1,10 +1,5 @@
 package com.phonedeck.app.ui.deck
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.view.Surface
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -32,9 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,8 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,11 +97,9 @@ fun DeckRoute(
         }
     }
 
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val activity = LocalContext.current.findActivity()
     DisplayRefreshRateEffect(
         keepScreenOn = session.phase == ConnectionPhase.CONNECTED && session.macAwake,
-        immersiveMode = isLandscape
+        immersiveMode = true
     )
 
     DeckScreen(
@@ -119,15 +107,6 @@ fun DeckRoute(
         telemetryFlow = transport.telemetryState,
         screenFrameFlow = transport.screenFrameState,
         screenStatsFlow = transport.screenStatsState,
-        isLandscape = isLandscape,
-        onToggleOrientation = {
-            haptics.keyPress()
-            activity?.requestedOrientation = if (isLandscape) {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-        },
         onKeyPressDown = { haptics.keyPress() },
         onInvokeAction = { action ->
             haptics.keyRelease()
@@ -230,8 +209,6 @@ fun DeckScreen(
     telemetryFlow: StateFlow<TelemetryFrame>,
     screenFrameFlow: StateFlow<ScreenVideoFrame?>,
     screenStatsFlow: StateFlow<ScreenStreamStats>,
-    isLandscape: Boolean,
-    onToggleOrientation: () -> Unit,
     onKeyPressDown: () -> Unit,
     onInvokeAction: (DeckAction) -> Unit,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
@@ -255,7 +232,7 @@ fun DeckScreen(
     onRefreshApps: () -> Unit,
     onLaunchApp: (MacAppItem) -> Unit
 ) {
-    val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN && isLandscape
+    val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -265,69 +242,28 @@ fun DeckScreen(
                 else Modifier.safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp)
             )
     ) {
-        if (session.workspaceMode == DeckWorkspaceMode.SCREEN) {
-            if (isLandscape) {
-                MacScreenView(
-                    frameFlow = screenFrameFlow,
-                    statsFlow = screenStatsFlow,
-                    streamStatus = session.screenStatus,
-                    preferredFps = session.preferredStreamFps,
-                    textInputFocus = session.textInputFocus,
-                    macWindows = session.macWindows,
-                    macApps = session.macApps,
-                    isFullScreenLandscape = true,
-                    onRetryStream = onRetryStream,
-                    onToggleFps = onToggleFps,
-                    onSwitchDisplay = onSwitchDisplay,
-                    onRefreshWindows = onRefreshWindows,
-                    onSelectWindow = onSelectWindow,
-                    onLaunchAppInScreen = onLaunchAppInScreen,
-                    onToggleOrientation = onToggleOrientation,
-                    onExitFullScreen = { onSelectMode(DeckWorkspaceMode.DECK) },
-                    onAttachSurface = onAttachSurface,
-                    onDetachSurface = onDetachSurface,
-                    onRemoteInput = onRemoteInput,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    DeckHeaderBar(
-                        session = session,
-                        isLandscape = false,
-                        onSelectMode = onSelectMode,
-                        onToggleOrientation = onToggleOrientation,
-                        onOpenPairing = onOpenPairing
-                    )
-                    MacScreenView(
-                        frameFlow = screenFrameFlow,
-                        statsFlow = screenStatsFlow,
-                        streamStatus = session.screenStatus,
-                        preferredFps = session.preferredStreamFps,
-                        textInputFocus = session.textInputFocus,
-                        macWindows = session.macWindows,
-                        macApps = session.macApps,
-                        isFullScreenLandscape = false,
-                        onRetryStream = onRetryStream,
-                        onToggleFps = onToggleFps,
-                        onSwitchDisplay = onSwitchDisplay,
-                        onRefreshWindows = onRefreshWindows,
-                        onSelectWindow = onSelectWindow,
-                        onLaunchAppInScreen = onLaunchAppInScreen,
-                        onToggleOrientation = onToggleOrientation,
-                        onExitFullScreen = { onSelectMode(DeckWorkspaceMode.DECK) },
-                        onAttachSurface = onAttachSurface,
-                        onDetachSurface = onDetachSurface,
-                        onRemoteInput = onRemoteInput,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
-                }
-            }
-        } else if (isLandscape) {
+        if (isFullScreenScreen) {
+            MacScreenView(
+                frameFlow = screenFrameFlow,
+                statsFlow = screenStatsFlow,
+                streamStatus = session.screenStatus,
+                preferredFps = session.preferredStreamFps,
+                textInputFocus = session.textInputFocus,
+                macWindows = session.macWindows,
+                macApps = session.macApps,
+                onRetryStream = onRetryStream,
+                onToggleFps = onToggleFps,
+                onSwitchDisplay = onSwitchDisplay,
+                onRefreshWindows = onRefreshWindows,
+                onSelectWindow = onSelectWindow,
+                onLaunchAppInScreen = onLaunchAppInScreen,
+                onExitToDeck = { onSelectMode(DeckWorkspaceMode.DECK) },
+                onAttachSurface = onAttachSurface,
+                onDetachSurface = onDetachSurface,
+                onRemoteInput = onRemoteInput,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
             Row(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -348,9 +284,7 @@ fun DeckScreen(
                 ) {
                     DeckHeaderBar(
                         session = session,
-                        isLandscape = true,
                         onSelectMode = onSelectMode,
-                        onToggleOrientation = onToggleOrientation,
                         onOpenPairing = onOpenPairing
                     )
                     WorkspaceRightPane(
@@ -372,45 +306,6 @@ fun DeckScreen(
                             .fillMaxWidth()
                     )
                 }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DeckHeaderBar(
-                    session = session,
-                    isLandscape = false,
-                    onSelectMode = onSelectMode,
-                    onToggleOrientation = onToggleOrientation,
-                    onOpenPairing = onOpenPairing
-                )
-                if (session.workspaceMode == DeckWorkspaceMode.DECK) {
-                    BtopTelemetryCockpit(
-                        telemetryFlow = telemetryFlow,
-                        chipName = session.chipName,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                WorkspaceRightPane(
-                    session = session,
-                    columns = 2,
-                    onKeyPressDown = onKeyPressDown,
-                    onInvokeAction = onInvokeAction,
-                    onSelectBrowser = onSelectBrowser,
-                    onRefreshTabs = onRefreshTabs,
-                    onFocusTab = onFocusTab,
-                    onReloadTab = onReloadTab,
-                    onCloseTab = onCloseTab,
-                    onUpdateTabUrl = onUpdateTabUrl,
-                    onOpenNewTab = onOpenNewTab,
-                    onRefreshApps = onRefreshApps,
-                    onLaunchApp = onLaunchApp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
             }
         }
 
@@ -516,50 +411,22 @@ private fun WorkspaceRightPane(
 @Composable
 private fun DeckHeaderBar(
     session: DeckSessionState,
-    isLandscape: Boolean,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
-    onToggleOrientation: () -> Unit,
     onOpenPairing: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (isLandscape) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
-                    OrientationPillButton(onClick = onToggleOrientation)
-                    ConnectionReadout(session = session, onClick = onOpenPairing)
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
-                Spacer(modifier = Modifier.width(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OrientationPillButton(onClick = onToggleOrientation)
-                    ConnectionReadout(session = session, onClick = onOpenPairing)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
+                ConnectionReadout(session = session, onClick = onOpenPairing)
             }
         }
         Box(
@@ -567,27 +434,6 @@ private fun DeckHeaderBar(
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(DeckColors.Hairline)
-        )
-    }
-}
-
-@Composable
-private fun OrientationPillButton(onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.ScreenRotation,
-            contentDescription = "Rotate orientation",
-            tint = DeckColors.InkSecondary,
-            modifier = Modifier.size(14.dp)
         )
     }
 }
@@ -781,8 +627,6 @@ fun DeckScreenLandscapePreview() {
             telemetryFlow = fakeTelemetry,
             screenFrameFlow = fakeScreen,
             screenStatsFlow = fakeStats,
-            isLandscape = true,
-            onToggleOrientation = {},
             onKeyPressDown = {},
             onInvokeAction = {},
             onSelectMode = {},
@@ -811,9 +655,3 @@ fun DeckScreenLandscapePreview() {
 
 private fun formatCurrentTime(): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}

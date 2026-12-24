@@ -159,20 +159,21 @@ class DeckProtocolTest {
     fun centersAnyTappedTextboxAboveKeyboardAndInvertsTouchAccurately() {
         val cw = 2340f
         val ch = 1080f
-        val coveredBottom = 760f // Samsung IME + floating bar
-        val expectedVisibleCenterY = (ch - coveredBottom) / 2f // 160px
+        val topBarPx = 126f
+        val coveredBottom = 760f
+        val expectedVisibleCenterY = (topBarPx + (ch - coveredBottom)) / 2f
 
         for (ny in listOf(0.06, 0.50, 0.92)) {
             val tf = ScreenViewportMath.computeKeyboardFocusTransform(
-                targetNormX = 0.5,
                 targetNormY = ny,
                 containerWidth = cw,
                 containerHeight = ch,
                 videoWidth = 1600,
                 videoHeight = 1040,
-                keyboardCoveredBottomPx = coveredBottom,
-                currentZoom = 1.25f
+                topBarPx = topBarPx,
+                keyboardCoveredBottomPx = coveredBottom
             )
+            assertEquals(1.0f, tf.zoom, 0.001f)
             val (renderedX, renderedY) = ScreenViewportMath.normalizedToScreen(
                 nx = 0.5,
                 ny = ny,
@@ -180,11 +181,9 @@ class DeckProtocolTest {
                 containerHeight = ch,
                 videoWidth = 1600,
                 videoHeight = 1040,
-                zoom = tf.zoom,
-                panX = tf.panX,
                 panY = tf.panY
             )
-            assertEquals("Textbox at ny=$ny must center above keyboard", expectedVisibleCenterY, renderedY, 1.5f)
+            assertEquals("Textbox at ny=$ny must center between top bar and keyboard", expectedVisibleCenterY, renderedY, 1.5f)
 
             val (roundTripX, roundTripY) = ScreenViewportMath.screenToNormalized(
                 screenX = renderedX,
@@ -193,8 +192,6 @@ class DeckProtocolTest {
                 containerHeight = ch,
                 videoWidth = 1600,
                 videoHeight = 1040,
-                zoom = tf.zoom,
-                panX = tf.panX,
                 panY = tf.panY
             )
             assertEquals(0.5, roundTripX, 0.01)

@@ -16,10 +16,9 @@ data class VideoRectF(
 )
 
 /**
- * Pure viewport coordinate & keyboard-centering math for MacScreenView.
- * Guarantees that any tapped Mac textbox (even at the bottom edge ny=0.95) centers cleanly
- * inside the visible region above the Android IME + floating typing bar, and that screen touches
- * invert accurately back to normalized Mac coordinates at any zoom/pan state.
+ * Pure 1x viewport coordinate & keyboard-centering math for MacScreenView.
+ * Centers any tapped Mac textbox strictly between the persistent top HUD bar and the bottom
+ * keyboard + floating bar, then restores cleanly to (zoom=1f, panX=0f, panY=0f) when done.
  */
 object ScreenViewportMath {
     fun computeBaseVideoRect(
@@ -47,20 +46,14 @@ object ScreenViewportMath {
         containerHeight: Float,
         videoWidth: Int,
         videoHeight: Int,
-        zoom: Float,
-        panX: Float,
         panY: Float
     ): Pair<Double, Double> {
         val cw = containerWidth.coerceAtLeast(1f)
         val ch = containerHeight.coerceAtLeast(1f)
-        val cx = cw / 2f
-        val cy = ch / 2f
-        val safeZoom = zoom.coerceAtLeast(0.5f)
-        val unzoomedX = (screenX - cx - panX) / safeZoom + cx
-        val unzoomedY = (screenY - cy - panY) / safeZoom + cy
         val rect = computeBaseVideoRect(cw, ch, videoWidth, videoHeight)
-        val nx = ((unzoomedX - rect.left) / rect.width.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
-        val ny = ((unzoomedY - rect.top) / rect.height.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
+        val unshiftedY = screenY - panY
+        val nx = ((screenX - rect.left) / rect.width.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
+        val ny = ((unshiftedY - rect.top) / rect.height.coerceAtLeast(1f)).toDouble().coerceIn(0.0, 1.0)
         return nx to ny
     }
 
@@ -71,74 +64,41 @@ object ScreenViewportMath {
         containerHeight: Float,
         videoWidth: Int,
         videoHeight: Int,
-        zoom: Float,
-        panX: Float,
         panY: Float
     ): Pair<Float, Float> {
         val cw = containerWidth.coerceAtLeast(1f)
         val ch = containerHeight.coerceAtLeast(1f)
-        val cx = cw / 2f
-        val cy = ch / 2f
         val rect = computeBaseVideoRect(cw, ch, videoWidth, videoHeight)
-        val baseX = rect.left + (nx.toFloat().coerceIn(0f, 1f) * rect.width)
-        val baseY = rect.top + (ny.toFloat().coerceIn(0f, 1f) * rect.height)
-        val sx = cx + (baseX - cx) * zoom + panX
-        val sy = cy + (baseY - cy) * zoom + panY
+        val sx = rect.left + (nx.toFloat().coerceIn(0f, 1f) * rect.width)
+        val sy = rect.top + (ny.toFloat().coerceIn(0f, 1f) * rect.height) + panY
         return sx to sy
     }
 
-    fun clampPan(
-        scale: Float,
-        panX: Float,
-        panY: Float,
-        containerWidth: Float,
-        containerHeight: Float
-    ): Pair<Float, Float> {
-        val maxX = ((containerWidth * (scale - 1f)) / 2f).coerceAtLeast(0f)
-        val maxY = ((containerHeight * (scale - 1f)) / 2f).coerceAtLeast(0f)
-        return panX.coerceIn(-maxX, maxX) to panY.coerceIn(-maxY, maxY)
-    }
-
     /**
-     * Computes exact (zoom, panX, panY) so the tapped Mac textbox at (targetNormX, targetNormY)
-     * appears dead-center inside the unobstructed frame above the keyboard + floating bar.
+     * Computes exact 1x vertical shift (panY) so the tapped Mac textbox at targetNormY
+     * sits dead-center in the unobstructed band between topBarPx and (containerHeight - keyboardCoveredBottomPx).
      */
     fun computeKeyboardFocusTransform(
-        targetNormX: Double,
         targetNormY: Double,
         containerWidth: Float,
         containerHeight: Float,
         videoWidth: Int,
         videoHeight: Int,
-        keyboardCoveredBottomPx: Float,
-        currentZoom: Float
+        topBarPx: Float,
+        keyboardCoveredBottomPx: Float
     ): ViewportTransform {
         val cw = containerWidth.coerceAtLeast(1f)
         val ch = containerHeight.coerceAtLeast(1f)
-        val cx = cw / 2f
-        val cy = ch / 2f
-        val targetZoom = currentZoom.coerceIn(1.45f, 2.4f)
-
-        val visibleHeight = (ch - keyboardCoveredBottomPx).coerceAtLeast(ch * 0.18f)
-        val visibleCenterY = visibleHeight / 2f
+        val safeTop = topBarPx.coerceIn(0f, ch * 0.25f)
+        val bottomEdge = (ch - keyboardCoveredBottomPx).coerceAtLeast(safeTop + ch * 0.12f)
+        val visibleCenterY = (safeTop + bottomEdge) / 2f
 
         val rect = computeBaseVideoRect(cw, ch, videoWidth, videoHeight)
-        val baseX = rect.left + (targetNormX.toFloat().coerceIn(0f, 1f) * rect.width)
         val baseY = rect.top + (targetNormY.toFloat().coerceIn(0f, 1f) * rect.height)
-
-        // Solve: cx + (baseX - cx) * zoom + panX = cx  => panX = (cx - baseX) * zoom
-        // Solve: cy + (baseY - cy) * zoom + panY = visibleCenterY => panY = visibleCenterY - cy + (cy - baseY) * zoom
-        val rawPanX = (cx - baseX) * targetZoom
-        val rawPanY = (visibleCenterY - cy) + (cy - baseY) * targetZoom
-
-        val maxX = ((cw * (targetZoom - 1f)) / 2f).coerceAtLeast(0f)
-        val clampedPanX = rawPanX.coerceIn(-maxX, maxX)
-
-        // Allow panning freely enough upward/downward to place even top/bottom edge fields in visibleCenterY.
         return ViewportTransform(
-            zoom = targetZoom,
-            panX = clampedPanX,
-            panY = rawPanY
+            zoom = 1.0f,
+            panX = 0f,
+            panY = visibleCenterY - baseY
         )
     }
 }
