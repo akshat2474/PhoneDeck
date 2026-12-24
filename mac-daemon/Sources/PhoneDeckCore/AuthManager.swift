@@ -118,7 +118,11 @@ public actor AuthManager {
             )
         }
 
-        guard let pin = request.pin, constantTimeEquals(pin, currentPin) else {
+        guard let pin = request.pin?.trimmingCharacters(in: .whitespacesAndNewlines), !pin.isEmpty else {
+            return .rejected(reason: "pin_required", message: "Enter the 6-digit PIN from your Mac menu bar")
+        }
+
+        guard constantTimeEquals(pin, currentPin) else {
             failedPinAttempts += 1
             if failedPinAttempts >= Self.maxFailedPinAttempts {
                 lockedUntil = now.addingTimeInterval(Self.lockoutDurationSeconds)

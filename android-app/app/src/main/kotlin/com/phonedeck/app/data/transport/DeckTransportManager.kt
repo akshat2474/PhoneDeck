@@ -497,8 +497,9 @@ class DeckTransportManager(context: Context) {
             true
         }
         is IncomingMessage.AuthError -> {
+            val errorText = if (msg.payload.reason == "pin_required") null else msg.payload.message
             _deckState.update {
-                it.copy(phase = ConnectionPhase.AWAITING_PIN, authError = msg.payload.message)
+                it.copy(phase = ConnectionPhase.AWAITING_PIN, authError = errorText)
             }
             true
         }

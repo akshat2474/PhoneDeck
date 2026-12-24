@@ -163,6 +163,14 @@ final class PhoneDeckCoreTests: XCTestCase {
         }
         let initialPin = await auth.currentPin
 
+        // Initial probe with no PIN or token requests pairing without counting toward rate limit
+        let probe = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25"))
+        if case .rejected(let reason, _) = probe {
+            XCTAssertEqual(reason, "pin_required")
+        } else {
+            XCTFail("Expected pin_required for empty initial probe")
+        }
+
         for attempt in 1..<AuthManager.maxFailedPinAttempts {
             let res = await auth.authenticate(AuthRequestPayload(deviceId: "attacker", deviceName: "Bad", pin: "999999"))
             if case .rejected(let reason, _) = res {

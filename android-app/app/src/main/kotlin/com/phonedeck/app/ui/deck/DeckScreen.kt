@@ -223,6 +223,7 @@ fun DeckScreen(
             ) {
                 DeckHeaderBar(
                     session = session,
+                    isLandscape = isLandscape,
                     onSelectMode = onSelectMode,
                     onOpenPairing = onOpenPairing
                 )
@@ -258,6 +259,7 @@ fun DeckScreen(
                 ) {
                     DeckHeaderBar(
                         session = session,
+                        isLandscape = true,
                         onSelectMode = onSelectMode,
                         onOpenPairing = onOpenPairing
                     )
@@ -288,6 +290,7 @@ fun DeckScreen(
             ) {
                 DeckHeaderBar(
                     session = session,
+                    isLandscape = isLandscape,
                     onSelectMode = onSelectMode,
                     onOpenPairing = onOpenPairing
                 )
@@ -422,59 +425,42 @@ private fun WorkspaceRightPane(
 @Composable
 private fun DeckHeaderBar(
     session: DeckSessionState,
+    isLandscape: Boolean,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (isLandscape) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(
-                    text = session.activeAppName,
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Editorial,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 20.sp,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!session.toastMessage.isNullOrBlank()) {
-                    Text(
-                        text = session.toastMessage,
-                        color = DeckColors.InkSecondary,
-                        fontFamily = DeckFonts.Interface,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuietNavTab("Deck", session.workspaceMode == DeckWorkspaceMode.DECK) {
-                    onSelectMode(DeckWorkspaceMode.DECK)
+                HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
+                    ConnectionReadout(session = session, onClick = onOpenPairing)
                 }
-                QuietNavTab("Tabs", session.workspaceMode == DeckWorkspaceMode.TABS) {
-                    onSelectMode(DeckWorkspaceMode.TABS)
-                }
-                QuietNavTab("Screen", session.workspaceMode == DeckWorkspaceMode.SCREEN) {
-                    onSelectMode(DeckWorkspaceMode.SCREEN)
-                }
-                QuietNavTab("Apps", session.workspaceMode == DeckWorkspaceMode.APPS) {
-                    onSelectMode(DeckWorkspaceMode.APPS)
-                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
                 ConnectionReadout(session = session, onClick = onOpenPairing)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
             }
         }
         Box(
@@ -484,6 +470,47 @@ private fun DeckHeaderBar(
                 .background(DeckColors.Hairline)
         )
     }
+}
+
+@Composable
+private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+    ) {
+        Text(
+            text = session.activeAppName,
+            color = DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Editorial,
+            fontWeight = FontWeight.Medium,
+            fontSize = 20.sp,
+            letterSpacing = (-0.4).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!session.toastMessage.isNullOrBlank()) {
+            Text(
+                text = session.toastMessage,
+                color = DeckColors.InkSecondary,
+                fontFamily = DeckFonts.Interface,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeaderNavTabs(
+    activeMode: DeckWorkspaceMode,
+    onSelectMode: (DeckWorkspaceMode) -> Unit
+) {
+    QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK) { onSelectMode(DeckWorkspaceMode.DECK) }
+    QuietNavTab("Tabs", activeMode == DeckWorkspaceMode.TABS) { onSelectMode(DeckWorkspaceMode.TABS) }
+    QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN) { onSelectMode(DeckWorkspaceMode.SCREEN) }
+    QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS) { onSelectMode(DeckWorkspaceMode.APPS) }
 }
 
 /**
