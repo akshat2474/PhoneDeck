@@ -142,6 +142,44 @@ private final class VideoFrameBroadcaster: @unchecked Sendable {
     }
 }
 
+/// Caps concurrent whole-file SHA-256 work so hashing stays off the server actor
+/// without unbounded CPU/disk fan-out when several phones pull files at once.
+private actor FileHashGate {
+    private let limit: Int
+    private var inFlight = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) {
+        self.limit = max(1, limit)
+    }
+
+    func withPermit<T: Sendable>(_ work: @Sendable () async throws -> T) async rethrows -> T {
+        await acquire()
+        do {
+            let value = try await work()
+            release()
+            return value
+        } catch {
+            release()
+            throw error
+        }
+    }
+
+    private func acquire() async {
+        while inFlight >= limit {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        inFlight += 1
+    }
+
+    private func release() {
+        inFlight -= 1
+        if !waiters.isEmpty {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
 /// Native Network.framework WebSocket server with Bonjour (_phonedeck._tcp) advertisement.
 public actor WebSocketServer {
     public let port: UInt16
@@ -152,6 +190,7 @@ public actor WebSocketServer {
     private let screenStreamer = ScreenStreamer()
     private let videoBroadcaster = VideoFrameBroadcaster()
     private let fileBridge = FileTransferBridge()
+    private let fileHashGate = FileHashGate(limit: 2)
     private weak var delegate: DeckServerDelegate?
 
     private let networkQueue = DispatchQueue(label: "com.phonedeck.ws", qos: .userInteractive)
@@ -808,6 +847,8 @@ public actor WebSocketServer {
     }
 
     private func streamFile(at url: URL, toSessionId sessionId: UUID) async {
+        guard sessions[sessionId]?.authenticated == true else { return }
+
         let transferUUID = UUID()
         let transferId = transferUUID.uuidString
         let fileName = url.lastPathComponent
@@ -817,10 +858,14 @@ public actor WebSocketServer {
 
         let sha256: String
         do {
-            sha256 = try FileTransferBridge.computeSha256(of: url)
+            sha256 = try await hashFileOffActor(url)
         } catch {
             return
         }
+
+        guard sessions[sessionId]?.authenticated == true else { return }
+
+        await fileBridge.beginOutgoingTransfer(transferId)
 
         let offer = FileOfferPayload(
             transferId: transferId,
@@ -832,7 +877,10 @@ public actor WebSocketServer {
         )
         sendToSession(sessionId, envelope: WireEnvelope(type: .fileOffer, payload: offer))
 
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            await fileBridge.clearTransferFlags(transferId)
+            return
+        }
         defer {
             try? handle.close()
         }
@@ -845,6 +893,7 @@ public actor WebSocketServer {
             let packet = BinaryFileChunkCodec.encode(transferId: transferUUID, seq: 0, isFinal: true, payload: Data())
             _ = await sendBinaryToSession(sessionId, data: packet)
             await fileBridge.recordOutgoingCompletion(transferId: transferId, fileName: fileName, sizeBytes: 0, ok: true)
+            await fileBridge.clearTransferFlags(transferId)
             let records = await fileBridge.recentTransfers()
             await delegate?.fileTransferDidUpdate(records)
             return
@@ -876,7 +925,12 @@ public actor WebSocketServer {
             chunksSinceWindow += 1
             if !isFinal && chunksSinceWindow >= 8 {
                 chunksSinceWindow = 0
-                await fileBridge.waitForAck(transferId: transferId, timeoutMs: 2500)
+                await fileBridge.waitForAck(
+                    transferId: transferId,
+                    minNextSeq: seq,
+                    minReceivedBytes: sentBytes,
+                    timeoutMs: 2500
+                )
             }
             if isFinal { break }
         }
@@ -885,6 +939,14 @@ public actor WebSocketServer {
         await fileBridge.clearTransferFlags(transferId)
         let records = await fileBridge.recentTransfers()
         await delegate?.fileTransferDidUpdate(records)
+    }
+
+    private func hashFileOffActor(_ url: URL) async throws -> String {
+        try await fileHashGate.withPermit {
+            try await Task.detached(priority: .utility) {
+                try FileTransferBridge.computeSha256(of: url)
+            }.value
+        }
     }
 
     private func sendBinaryToSession(_ sessionId: UUID, data: Data) async -> Bool {

@@ -85,8 +85,9 @@ object FileTransferCodec {
 
     fun decode(bytes: ByteString): DecodedFileChunk? {
         if (!isFileChunkPacket(bytes)) return null
-        val raw = bytes.toByteArray()
-        val buf = ByteBuffer.wrap(raw, 0, HEADER_SIZE)
+        val header = ByteArray(HEADER_SIZE)
+        bytes.copyInto(offset = 0, target = header, targetOffset = 0, byteCount = HEADER_SIZE)
+        val buf = ByteBuffer.wrap(header)
         val frameType = buf.get()
         if (frameType != FRAME_TYPE_FILE_CHUNK) return null
         val flags = buf.get()
@@ -95,7 +96,11 @@ object FileTransferCodec {
         val msb = buf.long
         val lsb = buf.long
         val seq = buf.int.toLong() and 0xFFFF_FFFFL
-        val payload = raw.copyOfRange(HEADER_SIZE, raw.size)
+        val payloadLen = bytes.size - HEADER_SIZE
+        val payload = ByteArray(payloadLen)
+        if (payloadLen > 0) {
+            bytes.copyInto(offset = HEADER_SIZE, target = payload, targetOffset = 0, byteCount = payloadLen)
+        }
         return DecodedFileChunk(
             transferId = UUID(msb, lsb),
             seq = seq,

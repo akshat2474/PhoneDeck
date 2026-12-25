@@ -973,13 +973,12 @@ class DeckTransportManager(context: Context) {
         }
         val header = ScreenFrameDecoder.parseHeader(bytes) ?: return
         if (header.frameType == ScreenFrameDecoder.FRAME_TYPE_H264) {
-            val payload = bytes.substring(ScreenFrameDecoder.HEADER_SIZE).toByteArray()
             h264Decoder.enqueue(
                 H264AccessUnit(
                     width = header.width,
                     height = header.height,
                     isKeyframe = header.isKeyframe,
-                    data = payload
+                    packet = bytes
                 )
             )
             return

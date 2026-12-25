@@ -117,9 +117,24 @@ public actor FileTransferBridge {
 
     public let downloadsDirectory: URL
     private var incoming: [UUID: IncomingTransfer] = [:]
-    private var ackWaiters: [String: CheckedContinuation<Int64, Never>] = [:]
+    private var outgoingAcks: [String: OutgoingAckState] = [:]
+    private var nextAckWaitId: UInt64 = 0
     private var cancelledIds: Set<String> = []
     private var recentRecords: [MacTransferRecord] = []
+
+    private struct OutgoingAckState {
+        var receivedBytes: Int64 = 0
+        var nextSeq: UInt32 = 0
+        var wait: AckWait?
+    }
+
+    private struct AckWait {
+        let id: UInt64
+        let minNextSeq: UInt32
+        let minReceivedBytes: Int64
+        let continuation: CheckedContinuation<Void, Never>
+        var timeoutTask: Task<Void, Never>?
+    }
 
     public init(downloadsDirectory: URL? = nil) {
         let defaultDir = FileManager.default.homeDirectoryForCurrentUser
@@ -472,10 +487,31 @@ public actor FileTransferBridge {
 
     // MARK: - Outgoing Flow Control (Mac -> Phone)
 
+    public func beginOutgoingTransfer(_ transferId: String) {
+        finishAckWait(transferId: transferId)
+        outgoingAcks[transferId] = OutgoingAckState()
+    }
+
     public func noteAck(_ ack: FileChunkAckPayload) {
-        if let waiter = ackWaiters.removeValue(forKey: ack.transferId) {
-            waiter.resume(returning: ack.receivedBytes)
+        guard var state = outgoingAcks[ack.transferId] else { return }
+        // Handshake / idle ACKs carry no progress and must not satisfy a window.
+        if ack.receivedBytes <= 0 && ack.nextSeq == 0 {
+            return
         }
+        let advanced = ack.nextSeq > state.nextSeq || ack.receivedBytes > state.receivedBytes
+        guard advanced else { return }
+
+        state.nextSeq = max(state.nextSeq, ack.nextSeq)
+        state.receivedBytes = max(state.receivedBytes, ack.receivedBytes)
+
+        if let wait = state.wait, windowSatisfied(state, wait: wait) {
+            state.wait = nil
+            outgoingAcks[ack.transferId] = state
+            wait.timeoutTask?.cancel()
+            wait.continuation.resume()
+            return
+        }
+        outgoingAcks[ack.transferId] = state
     }
 
     public func noteCancel(_ transferId: String) {
@@ -483,9 +519,7 @@ public actor FileTransferBridge {
         if let uuid = UUID(uuidString: transferId) {
             cancelIncoming(transferId: uuid)
         }
-        if let waiter = ackWaiters.removeValue(forKey: transferId) {
-            waiter.resume(returning: -1)
-        }
+        finishAckWait(transferId: transferId)
     }
 
     public func isCancelled(_ transferId: String) -> Bool {
@@ -494,25 +528,87 @@ public actor FileTransferBridge {
 
     public func clearTransferFlags(_ transferId: String) {
         cancelledIds.remove(transferId)
-        if let waiter = ackWaiters.removeValue(forKey: transferId) {
-            waiter.resume(returning: -1)
-        }
+        finishAckWait(transferId: transferId)
+        outgoingAcks.removeValue(forKey: transferId)
     }
 
-    public func waitForAck(transferId: String, timeoutMs: Int = 4000) async {
-        _ = await withCheckedContinuation { (cont: CheckedContinuation<Int64, Never>) in
-            ackWaiters[transferId] = cont
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(timeoutMs))
-                await self?.timeoutAckWaiter(transferId: transferId)
+    public func waitForAck(
+        transferId: String,
+        minNextSeq: UInt32,
+        minReceivedBytes: Int64,
+        timeoutMs: Int = 4000
+    ) async {
+        if cancelledIds.contains(transferId) {
+            return
+        }
+        if outgoingAcks[transferId] == nil {
+            outgoingAcks[transferId] = OutgoingAckState()
+        }
+
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            guard var state = outgoingAcks[transferId] else {
+                cont.resume()
+                return
             }
+            if cancelledIds.contains(transferId) || windowSatisfied(state, minNextSeq: minNextSeq, minReceivedBytes: minReceivedBytes) {
+                cont.resume()
+                return
+            }
+            if state.wait != nil {
+                finishAckWait(transferId: transferId)
+                state = outgoingAcks[transferId] ?? OutgoingAckState()
+            }
+
+            nextAckWaitId += 1
+            let waitId = nextAckWaitId
+            let timeoutTask = Task { [weak self] in
+                do {
+                    try await Task.sleep(for: .milliseconds(timeoutMs))
+                    await self?.timeoutAckWaiter(transferId: transferId, waitId: waitId)
+                } catch {
+                    return
+                }
+            }
+            state.wait = AckWait(
+                id: waitId,
+                minNextSeq: minNextSeq,
+                minReceivedBytes: minReceivedBytes,
+                continuation: cont,
+                timeoutTask: timeoutTask
+            )
+            outgoingAcks[transferId] = state
         }
     }
 
-    private func timeoutAckWaiter(transferId: String) {
-        if let waiter = ackWaiters.removeValue(forKey: transferId) {
-            waiter.resume(returning: 0)
+    private func windowSatisfied(_ state: OutgoingAckState, wait: AckWait) -> Bool {
+        windowSatisfied(state, minNextSeq: wait.minNextSeq, minReceivedBytes: wait.minReceivedBytes)
+    }
+
+    private func windowSatisfied(_ state: OutgoingAckState, minNextSeq: UInt32, minReceivedBytes: Int64) -> Bool {
+        if minNextSeq > 0 && state.nextSeq >= minNextSeq {
+            return true
         }
+        if minReceivedBytes > 0 && state.receivedBytes >= minReceivedBytes {
+            return true
+        }
+        return false
+    }
+
+    private func timeoutAckWaiter(transferId: String, waitId: UInt64) {
+        guard var state = outgoingAcks[transferId], let wait = state.wait, wait.id == waitId else {
+            return
+        }
+        state.wait = nil
+        outgoingAcks[transferId] = state
+        wait.continuation.resume()
+    }
+
+    private func finishAckWait(transferId: String) {
+        guard var state = outgoingAcks[transferId], let wait = state.wait else { return }
+        state.wait = nil
+        outgoingAcks[transferId] = state
+        wait.timeoutTask?.cancel()
+        wait.continuation.resume()
     }
 
     public func recordOutgoingCompletion(transferId: String, fileName: String, sizeBytes: Int64, ok: Bool) {

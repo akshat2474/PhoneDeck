@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 import XCTest
 @testable import PhoneDeckCore
@@ -361,6 +362,238 @@ final class PhoneDeckCoreTests: XCTestCase {
         let h264P = BinaryFrameCodec.encodeH264Frame(width: 1600, height: 1040, isKeyframe: false, annexBData: fakeNalu)
         XCTAssertTrue(BinaryFrameCodec.isH264Packet(h264P))
         XCTAssertFalse(BinaryFrameCodec.isKeyframePacket(h264P))
+    }
+
+    func testH264FramedPacketMultiNALMatchesLegacyAssembly() {
+        let sps = Data([0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40, 0xF0])
+        let pps = Data([0x68, 0xCE, 0x3C, 0x80])
+        let nalA = Data([0x65, 0x88, 0x80, 0x11])
+        let nalB = Data([0x41, 0x9A, 0x00, 0x22, 0x33])
+        let nalC = Data([0x41, 0x9A, 0x44])
+        let avcc = Self.avcc(nals: [nalA, nalB, nalC])
+
+        let pPacket = H264FramedPacketBuilder.makePacket(
+            avcc: avcc, sps: sps, pps: pps, width: 1600, height: 1040, isKeyframe: false
+        )
+        let expectedP = BinaryFrameCodec.encodeH264Frame(
+            width: 1600,
+            height: 1040,
+            isKeyframe: false,
+            annexBData: Self.legacyAnnexB(avcc: avcc, sps: nil, pps: nil)
+        )
+        XCTAssertEqual(pPacket, expectedP)
+        XCTAssertGreaterThan(pPacket?.count ?? 0, 8)
+
+        let keyPacket = H264FramedPacketBuilder.makePacket(
+            avcc: avcc, sps: sps, pps: pps, width: 1600, height: 1040, isKeyframe: true
+        )
+        let expectedKey = BinaryFrameCodec.encodeH264Frame(
+            width: 1600,
+            height: 1040,
+            isKeyframe: true,
+            annexBData: Self.legacyAnnexB(avcc: avcc, sps: sps, pps: pps)
+        )
+        XCTAssertEqual(keyPacket, expectedKey)
+        XCTAssertTrue(BinaryFrameCodec.isKeyframePacket(try XCTUnwrap(keyPacket)))
+        XCTAssertEqual(Array(try XCTUnwrap(keyPacket).suffix(from: 8).prefix(4)), [0x00, 0x00, 0x00, 0x01])
+    }
+
+    func testH264FramedPacketRejectsHeaderOnlyAndMalformedNAL() {
+        XCTAssertNil(H264FramedPacketBuilder.makePacket(
+            avcc: Data([0x00, 0x00, 0x00]), sps: nil, pps: nil, width: 640, height: 360, isKeyframe: false
+        ))
+        let truncated = Data([0x00, 0x00, 0x00, 0x08, 0x65, 0x00])
+        XCTAssertNil(H264FramedPacketBuilder.makePacket(
+            avcc: truncated, sps: nil, pps: nil, width: 640, height: 360, isKeyframe: false
+        ))
+        let zeroNal = Data([0x00, 0x00, 0x00, 0x00, 0x65])
+        XCTAssertNil(H264FramedPacketBuilder.makePacket(
+            avcc: zeroNal, sps: nil, pps: nil, width: 640, height: 360, isKeyframe: false
+        ))
+    }
+
+    func testH264FramedPacketFromSplitCMBlockBuffer() throws {
+        let nalA = Data([0x65, 0x88, 0x80, 0x11, 0x22])
+        let nalB = Data([0x41, 0x9A, 0x33, 0x44])
+        let avcc = Self.avcc(nals: [nalA, nalB])
+        let splitAt = 6
+        let block = try Self.makeSplitBlockBuffer(avcc, splitAt: splitAt)
+
+        var lengthAtOffset = 0
+        var pointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            block,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: nil,
+            dataPointerOut: &pointer
+        )
+        XCTAssertEqual(status, kCMBlockBufferNoErr)
+        XCTAssertLessThan(lengthAtOffset, avcc.count)
+
+        let packet = try XCTUnwrap(H264FramedPacketBuilder.makePacket(
+            blockBuffer: block, sps: nil, pps: nil, width: 1280, height: 720, isKeyframe: false
+        ))
+        let expected = BinaryFrameCodec.encodeH264Frame(
+            width: 1280,
+            height: 720,
+            isKeyframe: false,
+            annexBData: Self.legacyAnnexB(avcc: avcc, sps: nil, pps: nil)
+        )
+        XCTAssertEqual(packet, expected)
+    }
+
+    func testH264FramedPacketFromSampleBufferIncludesParameterSets() throws {
+        let sps = Data([0x67, 0x42, 0xC0, 0x1E, 0xDA, 0x02, 0x80, 0xF6, 0x80, 0x6D, 0x0A, 0x13, 0x50])
+        let pps = Data([0x68, 0xCE, 0x3C, 0x80])
+        let nal = Data([0x65, 0x88, 0x84, 0x00, 0x21])
+        let avcc = Self.avcc(nals: [nal])
+        let sample = try Self.makeH264SampleBuffer(avcc: avcc, sps: sps, pps: pps, notSync: false)
+
+        let packet = try XCTUnwrap(H264FramedPacketBuilder.makePacket(from: sample, width: 1600, height: 1040))
+        let expected = BinaryFrameCodec.encodeH264Frame(
+            width: 1600,
+            height: 1040,
+            isKeyframe: true,
+            annexBData: Self.legacyAnnexB(avcc: avcc, sps: sps, pps: pps)
+        )
+        XCTAssertEqual(packet, expected)
+
+        let pSample = try Self.makeH264SampleBuffer(avcc: avcc, sps: sps, pps: pps, notSync: true)
+        let pPacket = try XCTUnwrap(H264FramedPacketBuilder.makePacket(from: pSample, width: 1600, height: 1040))
+        let expectedP = BinaryFrameCodec.encodeH264Frame(
+            width: 1600,
+            height: 1040,
+            isKeyframe: false,
+            annexBData: Self.legacyAnnexB(avcc: avcc, sps: nil, pps: nil)
+        )
+        XCTAssertEqual(pPacket, expectedP)
+    }
+
+    private static func avcc(nals: [Data]) -> Data {
+        var data = Data()
+        for nal in nals {
+            var len = UInt32(nal.count).bigEndian
+            withUnsafeBytes(of: &len) { data.append(contentsOf: $0) }
+            data.append(nal)
+        }
+        return data
+    }
+
+    private static func legacyAnnexB(avcc: Data, sps: Data?, pps: Data?) -> Data {
+        var output = Data()
+        let start: [UInt8] = [0x00, 0x00, 0x00, 0x01]
+        if let sps, !sps.isEmpty {
+            output.append(contentsOf: start)
+            output.append(sps)
+        }
+        if let pps, !pps.isEmpty {
+            output.append(contentsOf: start)
+            output.append(pps)
+        }
+        avcc.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            var offset = 0
+            let total = raw.count
+            while offset + 4 <= total {
+                let nalLength = (Int(base[offset]) << 24) | (Int(base[offset + 1]) << 16) | (Int(base[offset + 2]) << 8) | Int(base[offset + 3])
+                offset += 4
+                guard nalLength > 0, offset + nalLength <= total else { break }
+                output.append(contentsOf: start)
+                output.append(base + offset, count: nalLength)
+                offset += nalLength
+            }
+        }
+        return output
+    }
+
+    private static func makeOwnedBlockBuffer(_ bytes: Data) throws -> CMBlockBuffer {
+        var block: CMBlockBuffer?
+        let create = CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault,
+            memoryBlock: nil,
+            blockLength: bytes.count,
+            blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil,
+            offsetToData: 0,
+            dataLength: bytes.count,
+            flags: 0,
+            blockBufferOut: &block
+        )
+        XCTAssertEqual(create, kCMBlockBufferNoErr)
+        let created = try XCTUnwrap(block)
+        let replace: OSStatus = bytes.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return OSStatus(kCMBlockBufferBadPointerParameterErr) }
+            return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: created, offsetIntoDestination: 0, dataLength: bytes.count)
+        }
+        XCTAssertEqual(replace, kCMBlockBufferNoErr)
+        return created
+    }
+
+    private static func makeSplitBlockBuffer(_ bytes: Data, splitAt: Int) throws -> CMBlockBuffer {
+        let first = try makeOwnedBlockBuffer(bytes.prefix(splitAt))
+        let second = try makeOwnedBlockBuffer(bytes.suffix(from: splitAt))
+        var combined: CMBlockBuffer?
+        XCTAssertEqual(CMBlockBufferCreateEmpty(allocator: kCFAllocatorDefault, capacity: 0, flags: 0, blockBufferOut: &combined), kCMBlockBufferNoErr)
+        let out = try XCTUnwrap(combined)
+        XCTAssertEqual(
+            CMBlockBufferAppendBufferReference(out, targetBBuf: first, offsetToData: 0, dataLength: splitAt, flags: 0),
+            kCMBlockBufferNoErr
+        )
+        XCTAssertEqual(
+            CMBlockBufferAppendBufferReference(out, targetBBuf: second, offsetToData: 0, dataLength: bytes.count - splitAt, flags: 0),
+            kCMBlockBufferNoErr
+        )
+        return out
+    }
+
+    private static func makeH264SampleBuffer(avcc: Data, sps: Data, pps: Data, notSync: Bool) throws -> CMSampleBuffer {
+        var format: CMFormatDescription?
+        let formatStatus: OSStatus = sps.withUnsafeBytes { spsRaw in
+            pps.withUnsafeBytes { ppsRaw in
+                let pointers: [UnsafePointer<UInt8>] = [
+                    spsRaw.bindMemory(to: UInt8.self).baseAddress!,
+                    ppsRaw.bindMemory(to: UInt8.self).baseAddress!
+                ]
+                let sizes = [sps.count, pps.count]
+                return pointers.withUnsafeBufferPointer { pointerBuf in
+                    sizes.withUnsafeBufferPointer { sizeBuf in
+                        CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                            allocator: kCFAllocatorDefault,
+                            parameterSetCount: 2,
+                            parameterSetPointers: pointerBuf.baseAddress!,
+                            parameterSetSizes: sizeBuf.baseAddress!,
+                            nalUnitHeaderLength: 4,
+                            formatDescriptionOut: &format
+                        )
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(formatStatus, noErr)
+        let formatDesc = try XCTUnwrap(format)
+        let block = try makeOwnedBlockBuffer(avcc)
+        var sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sampleSize = avcc.count
+        let sampleStatus = CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault,
+            dataBuffer: block,
+            formatDescription: formatDesc,
+            sampleCount: 1,
+            sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing,
+            sampleSizeEntryCount: 1,
+            sampleSizeArray: &sampleSize,
+            sampleBufferOut: &sample
+        )
+        XCTAssertEqual(sampleStatus, noErr)
+        let created = try XCTUnwrap(sample)
+        if notSync, let attachments = CMSampleBufferGetSampleAttachmentsArray(created, createIfNecessary: true) {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: NSMutableDictionary.self)
+            dict[kCMSampleAttachmentKey_NotSync] = kCFBooleanTrue
+        }
+        return created
     }
 
     @MainActor

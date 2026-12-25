@@ -7,17 +7,23 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.view.Surface
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import okio.ByteString
 
 data class H264AccessUnit(
     val width: Int,
     val height: Int,
     val isKeyframe: Boolean,
-    val data: ByteArray
-)
+    val packet: ByteString,
+    val payloadOffset: Int = ScreenFrameDecoder.HEADER_SIZE
+) {
+    val payloadSize: Int
+        get() = (packet.size - payloadOffset).coerceAtLeast(0)
+}
 
 data class ScreenStreamStats(
     val hasVideo: Boolean = false,
@@ -71,6 +77,7 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
     private var fpsWindowCount = 0
     private var lastReportedFps = 0
     private var hasReportedFirstFrame = false
+    private var payloadScratch = ByteArray(0)
 
     fun setTargetFpsHint(fps: Int) {
         targetFpsHint = fps.coerceIn(30, 120)
@@ -214,17 +221,47 @@ class H264SurfaceDecoder(private val scope: CoroutineScope) {
         runCatching {
             val inBuf = activeCodec.getInputBuffer(inputIdx) ?: return
             inBuf.clear()
-            if (unit.data.size > inBuf.capacity()) {
+            val payloadSize = unit.payloadSize
+            if (payloadSize <= 0 || payloadSize > inBuf.capacity()) {
                 return
             }
-            inBuf.put(unit.data)
+            copyPayloadToInput(unit, inBuf)
             ptsCounterUs += 8_333L
             val flags = if (unit.isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-            activeCodec.queueInputBuffer(inputIdx, 0, unit.data.size, ptsCounterUs, flags)
+            activeCodec.queueInputBuffer(inputIdx, 0, payloadSize, ptsCounterUs, flags)
         }.onFailure {
             releaseCodecLocked()
             awaitingKeyframe = true
         }
+    }
+
+    private fun copyPayloadToInput(unit: H264AccessUnit, dest: ByteBuffer) {
+        val offset = unit.payloadOffset
+        val length = unit.payloadSize
+        if (dest.hasArray() && !dest.isReadOnly) {
+            unit.packet.copyInto(
+                offset = offset,
+                target = dest.array(),
+                targetOffset = dest.arrayOffset() + dest.position(),
+                byteCount = length
+            )
+            dest.position(dest.position() + length)
+            return
+        }
+        // Contiguous Okio ByteString.asByteBuffer() wraps the backing array with no copy.
+        // SegmentedByteString.asByteBuffer() flattens the whole packet, so copy payload only.
+        if (unit.packet.javaClass == ByteString::class.java) {
+            val view = unit.packet.asByteBuffer()
+            view.position(offset)
+            view.limit(offset + length)
+            dest.put(view)
+            return
+        }
+        if (payloadScratch.size < length) {
+            payloadScratch = ByteArray(length)
+        }
+        unit.packet.copyInto(offset, payloadScratch, 0, length)
+        dest.put(payloadScratch, 0, length)
     }
 
     private fun configureCodec(surface: Surface, width: Int, height: Int): Boolean {
