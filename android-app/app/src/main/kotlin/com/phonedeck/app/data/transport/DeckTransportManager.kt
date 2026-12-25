@@ -131,7 +131,12 @@ data class DeckSessionState(
     val systemControl: SystemControlStatePayload = SystemControlStatePayload(),
     val fileTransfers: List<FileTransferRecord> = emptyList(),
     val macFilesFolder: String = "downloads",
+    val macFilesPath: String = "",
+    val macFilesDisplayPath: String = "~/Downloads",
+    val macFilesParentPath: String? = null,
     val macFiles: List<MacFileItem> = emptyList(),
+    val phoneSaveFolderLabel: String = "Downloads/PhoneDeck",
+    val hasCustomPhoneSaveFolder: Boolean = false,
     val shellHistory: List<ShellOutputPayload> = emptyList(),
     val shellRunning: Boolean = false,
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
@@ -259,7 +264,9 @@ class DeckTransportManager(context: Context) {
         _deckState.update {
             it.copy(
                 savedDevices = initialSaved,
-                showDevicePicker = true
+                showDevicePicker = true,
+                phoneSaveFolderLabel = fileTransferEngine.phoneDestinationLabel(),
+                hasCustomPhoneSaveFolder = fileTransferEngine.hasCustomPhoneDestination()
             )
         }
         nsdDiscovery.start()
@@ -721,7 +728,7 @@ class DeckTransportManager(context: Context) {
         socket?.send(ProtocolCodec.encode("system_control", req))
     }
 
-    fun sendFileUrisToMac(uris: List<Uri>) {
+    fun sendFileUrisToMac(uris: List<Uri>, destinationDir: String? = null) {
         if (uris.isEmpty()) return
         if (_deckState.value.phase != ConnectionPhase.CONNECTED) {
             synchronized(pendingSharedFileUris) {
@@ -736,12 +743,28 @@ class DeckTransportManager(context: Context) {
             }
             return
         }
-        uris.forEach { fileTransferEngine.sendFileUri(it) }
+        val targetDir = destinationDir?.takeIf { it.isNotBlank() }
+        uris.forEach { fileTransferEngine.sendFileUri(it, targetDir) }
     }
 
-    fun queryMacFiles(folder: String = _deckState.value.macFilesFolder) {
+    fun setPhoneSaveFolder(treeUri: Uri?) {
+        val label = fileTransferEngine.setPhoneDestinationTree(treeUri)
+        _deckState.update {
+            it.copy(
+                phoneSaveFolderLabel = label,
+                hasCustomPhoneSaveFolder = fileTransferEngine.hasCustomPhoneDestination()
+            )
+        }
+        showToast("Phone downloads → $label")
+    }
+
+    fun queryMacFiles(folder: String = _deckState.value.macFilesFolder, path: String? = null) {
         _deckState.update { it.copy(macFilesFolder = folder) }
-        val req = QueryMacFilesPayload(requestId = UUID.randomUUID().toString(), folder = folder)
+        val req = QueryMacFilesPayload(
+            requestId = UUID.randomUUID().toString(),
+            folder = folder,
+            path = path
+        )
         socket?.send(ProtocolCodec.encode("query_mac_files", req))
     }
 
@@ -1101,7 +1124,13 @@ class DeckTransportManager(context: Context) {
             is IncomingMessage.FileComplete -> fileTransferEngine.handleIncomingComplete(msg.payload)
             is IncomingMessage.FileCancel -> fileTransferEngine.handleIncomingCancel(msg.payload)
             is IncomingMessage.MacFilesList -> _deckState.update {
-                it.copy(macFilesFolder = msg.payload.folder, macFiles = msg.payload.files)
+                it.copy(
+                    macFilesFolder = msg.payload.folder,
+                    macFilesPath = msg.payload.currentPath,
+                    macFilesDisplayPath = msg.payload.displayPath.ifBlank { "~/Downloads" },
+                    macFilesParentPath = msg.payload.parentPath,
+                    macFiles = msg.payload.files
+                )
             }
             else -> Unit
         }

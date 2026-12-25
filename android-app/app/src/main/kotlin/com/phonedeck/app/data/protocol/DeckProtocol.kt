@@ -366,7 +366,8 @@ data class FileOfferPayload(
     val sizeBytes: Long,
     val mimeType: String = "application/octet-stream",
     val sha256: String = "",
-    val direction: String
+    val direction: String,
+    val destinationDir: String? = null
 )
 
 @Serializable
@@ -394,7 +395,8 @@ data class FileCancelPayload(
 @Serializable
 data class QueryMacFilesPayload(
     val requestId: String,
-    val folder: String = "downloads"
+    val folder: String = "downloads",
+    val path: String? = null
 )
 
 @Serializable
@@ -403,13 +405,17 @@ data class MacFileItem(
     val path: String,
     val sizeBytes: Long,
     val modifiedMs: Long,
-    val mimeType: String = "application/octet-stream"
+    val mimeType: String = "application/octet-stream",
+    val isDirectory: Boolean = false
 )
 
 @Serializable
 data class MacFilesListPayload(
     val requestId: String,
     val folder: String,
+    val currentPath: String = "",
+    val displayPath: String = "",
+    val parentPath: String? = null,
     val files: List<MacFileItem> = emptyList()
 )
 

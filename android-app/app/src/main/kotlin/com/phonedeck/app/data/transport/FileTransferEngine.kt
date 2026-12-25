@@ -2,9 +2,11 @@ package com.phonedeck.app.data.transport
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.phonedeck.app.data.protocol.FileCancelPayload
@@ -127,14 +129,45 @@ class FileTransferEngine(
         var chunksSinceAck: Int = 0
     )
 
+    private val prefs = context.getSharedPreferences("phonedeck_files", Context.MODE_PRIVATE)
     private val lock = Any()
     private val incoming = ConcurrentHashMap<UUID, IncomingSession>()
     private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     private val records = mutableListOf<FileTransferRecord>()
 
-    fun sendFileUri(uri: Uri) {
+    fun phoneDestinationLabel(): String {
+        return prefs.getString(KEY_PHONE_DEST_LABEL, DEFAULT_PHONE_DEST_LABEL)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_PHONE_DEST_LABEL
+    }
+
+    fun hasCustomPhoneDestination(): Boolean {
+        return !prefs.getString(KEY_PHONE_DEST_TREE_URI, null).isNullOrBlank()
+    }
+
+    fun setPhoneDestinationTree(treeUri: Uri?): String {
+        if (treeUri == null) {
+            prefs.edit()
+                .remove(KEY_PHONE_DEST_TREE_URI)
+                .remove(KEY_PHONE_DEST_LABEL)
+                .apply()
+            return DEFAULT_PHONE_DEST_LABEL
+        }
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        val label = formatTreeUriLabel(treeUri)
+        prefs.edit()
+            .putString(KEY_PHONE_DEST_TREE_URI, treeUri.toString())
+            .putString(KEY_PHONE_DEST_LABEL, label)
+            .apply()
+        return label
+    }
+
+    fun sendFileUri(uri: Uri, destinationDir: String? = null) {
         scope.launch(Dispatchers.IO) {
-            runCatching { streamUriToMac(uri) }.onFailure { err ->
+            runCatching { streamUriToMac(uri, destinationDir) }.onFailure { err ->
                 onToast("Send failed: ${err.message ?: "I/O error"}")
             }
         }
@@ -283,7 +316,7 @@ class FileTransferEngine(
                         return
                     }
 
-                    val (savedUri, displayLabel) = persistToDownloads(
+                    val (savedUri, displayLabel) = persistToDestination(
                         tempFile = session.tempFile,
                         fileName = sanitizeName(session.offer.fileName),
                         mimeType = session.offer.mimeType
@@ -309,7 +342,7 @@ class FileTransferEngine(
                             savedPathLabel = displayLabel
                         )
                     }
-                    onToast("Saved ${session.offer.fileName} to Downloads/PhoneDeck")
+                    onToast("Saved ${session.offer.fileName} to ${phoneDestinationLabel()}")
                 } else if (session.chunksSinceAck >= 4) {
                     session.chunksSinceAck = 0
                     sendJson(
@@ -337,7 +370,7 @@ class FileTransferEngine(
         }
     }
 
-    private suspend fun streamUriToMac(uri: Uri) {
+    private suspend fun streamUriToMac(uri: Uri, destinationDir: String? = null) {
         val meta = resolveUriMetadata(uri)
         val transferUuid = UUID.randomUUID()
         val transferId = transferUuid.toString()
@@ -361,7 +394,8 @@ class FileTransferEngine(
             sizeBytes = meta.sizeBytes,
             mimeType = meta.mimeType,
             sha256 = sha256,
-            direction = "phone_to_mac"
+            direction = "phone_to_mac",
+            destinationDir = destinationDir?.takeIf { it.isNotBlank() }
         )
         if (!sendJson("file_offer", offer)) {
             updateRecord(transferId) { it.copy(status = FileTransferStatus.FAILED, error = "Not connected to Mac") }
@@ -449,6 +483,42 @@ class FileTransferEngine(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
+    private fun persistToDestination(tempFile: File, fileName: String, mimeType: String): Pair<Uri?, String> {
+        val customUriStr = prefs.getString(KEY_PHONE_DEST_TREE_URI, null)
+        if (!customUriStr.isNullOrBlank()) {
+            val saved = runCatching {
+                val treeUri = Uri.parse(customUriStr)
+                val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+                val createdUri = DocumentsContract.createDocument(
+                    context.contentResolver,
+                    parentDocUri,
+                    mimeType.ifBlank { "application/octet-stream" },
+                    fileName
+                ) ?: return@runCatching null
+                context.contentResolver.openOutputStream(createdUri, "w")?.use { out ->
+                    FileInputStream(tempFile).use { input -> input.copyTo(out, 128 * 1024) }
+                }
+                createdUri to "${phoneDestinationLabel()}/$fileName"
+            }.getOrNull()
+            if (saved != null) return saved
+        }
+        return persistToDownloads(tempFile, fileName, mimeType)
+    }
+
+    private fun formatTreeUriLabel(treeUri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull().orEmpty()
+        if (docId.isBlank()) return "Custom folder"
+        val afterColon = docId.substringAfter(':', docId).trim('/')
+        if (afterColon.isEmpty()) return "Internal storage"
+        return when {
+            afterColon.equals("Download", ignoreCase = true) -> "Downloads"
+            afterColon.startsWith("Download/", ignoreCase = true) ->
+                "Downloads/" + afterColon.substringAfter('/')
+            else -> afterColon
+        }
+    }
+
     private fun persistToDownloads(tempFile: File, fileName: String, mimeType: String): Pair<Uri?, String> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -511,4 +581,10 @@ class FileTransferEngine(
     }
 
     private fun snapshotRecords(): List<FileTransferRecord> = synchronized(lock) { records.toList() }
+
+    companion object {
+        private const val KEY_PHONE_DEST_TREE_URI = "phone_dest_tree_uri"
+        private const val KEY_PHONE_DEST_LABEL = "phone_dest_label"
+        private const val DEFAULT_PHONE_DEST_LABEL = "Downloads/PhoneDeck"
+    }
 }

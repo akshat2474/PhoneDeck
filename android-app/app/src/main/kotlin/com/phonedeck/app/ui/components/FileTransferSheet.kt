@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,9 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -24,25 +23,31 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -58,277 +63,381 @@ import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import java.util.Locale
 
+private val TraySurface = Color(0xFF0A0A0C)
+private val PathBarSurface = Color(0xFF08080A)
+
 /**
- * Unslopped OLED Two-Way File Transfer Sheet:
- * - Send any files from Android -> Mac (system picker + Share Sheet supported)
- * - Browse & pull files from Mac Downloads / Desktop / Documents -> Android Downloads/PhoneDeck
- * - Live progress bars, throughput (MB/s), SHA-256 verification status, and 1-tap Open
+ * Full-screen OLED Mac <-> Android directory browser & transfer console.
+ * Zero stacked pill boxes: quiet hairline-divided rows, real Home-scoped Mac folder navigation,
+ * live Mac target directory for uploads, and Android SAF destination folder selection for pulls.
  */
 @Composable
 fun FileTransferSheetDialog(
     transfers: List<FileTransferRecord>,
     macFolder: String,
+    macPath: String,
+    macDisplayPath: String,
+    macParentPath: String?,
     macFiles: List<MacFileItem>,
+    phoneSaveFolderLabel: String,
+    hasCustomPhoneSaveFolder: Boolean,
     onPickFilesToSend: () -> Unit,
-    onSelectMacFolder: (String) -> Unit,
+    onSelectMacRoot: (String) -> Unit,
+    onOpenMacDirectory: (String) -> Unit,
+    onRefreshCurrentDir: () -> Unit,
     onPullMacFile: (MacFileItem) -> Unit,
+    onPickPhoneFolder: () -> Unit,
+    onResetPhoneFolder: () -> Unit,
     onCancelTransfer: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(if (transfers.isEmpty()) 1 else 0) }
+    var showActivity by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val activeCount = transfers.count { it.status == FileTransferStatus.ACTIVE }
+    val latestTransfer = transfers.firstOrNull()
 
     LaunchedEffect(Unit) {
-        onSelectMacFolder(macFolder)
+        if (macPath.isBlank()) {
+            onSelectMacRoot(macFolder)
+        } else {
+            onRefreshCurrentDir()
+        }
     }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        val sheetShape = RoundedCornerShape(20.dp)
         Column(
             modifier = Modifier
-                .safeDrawingPadding()
-                .fillMaxWidth(0.94f)
-                .clip(sheetShape)
+                .fillMaxSize()
                 .background(DeckColors.Canvas)
-                .border(1.dp, DeckColors.HairlineStrong, sheetShape)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .safeDrawingPadding()
         ) {
-            FileSheetHeader(
-                onRefresh = { onSelectMacFolder(macFolder) },
-                onDismiss = onDismiss
-            )
-
-            // Primary CTA: Send any files from phone to Mac
-            val sendShape = RoundedCornerShape(12.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(sendShape)
-                    .background(DeckColors.SurfaceInverted)
-                    .clickable(onClick = onPickFilesToSend)
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.UploadFile,
-                    contentDescription = null,
-                    tint = DeckColors.Canvas,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Send files to Mac",
-                    color = DeckColors.Canvas,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp
-                )
-            }
-
-            // Segmented Tabs: Transfers | Mac Files
-            FileSheetTabs(
-                selectedTab = selectedTab,
+            FilesTopBar(
+                showActivity = showActivity,
                 transferCount = transfers.size,
-                macFileCount = macFiles.size,
-                onSelectTab = { tab ->
-                    selectedTab = tab
-                    if (tab == 1) onSelectMacFolder(macFolder)
-                }
+                activeCount = activeCount,
+                onBack = {
+                    if (showActivity) showActivity = false else onDismiss()
+                },
+                onToggleActivity = { showActivity = !showActivity },
+                onRefresh = onRefreshCurrentDir
             )
+            HairlineDivider()
 
-            if (selectedTab == 0) {
-                TransfersListPane(
+            if (showActivity) {
+                TransfersActivityList(
                     transfers = transfers,
+                    phoneSaveFolderLabel = phoneSaveFolderLabel,
                     onCancel = onCancelTransfer,
-                    onOpenUri = { uriStr, mime ->
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(uriStr), mime.ifBlank { "*/*" })
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                        }.onFailure {
-                            Toast.makeText(context, "Saved in Downloads/PhoneDeck", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    onOpenUri = { uriStr, mime -> openReceivedFile(context, uriStr, mime, phoneSaveFolderLabel) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
             } else {
-                MacFilesBrowserPane(
-                    selectedFolder = macFolder,
-                    files = macFiles,
-                    onSelectFolder = onSelectMacFolder,
-                    onPullFile = { file ->
-                        onPullMacFile(file)
-                        selectedTab = 0
-                    }
+                QuickRootTabs(
+                    selectedRoot = macFolder,
+                    onSelectRoot = onSelectMacRoot
                 )
+                HairlineDivider()
+
+                PathBreadcrumbStrip(
+                    displayPath = macDisplayPath,
+                    parentPath = macParentPath,
+                    itemCount = macFiles.size,
+                    onNavigateUp = { parent -> onOpenMacDirectory(parent) }
+                )
+                HairlineDivider()
+
+                MacDirectoryList(
+                    items = macFiles,
+                    onOpenDirectory = onOpenMacDirectory,
+                    onPullFile = onPullMacFile,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+
+                if (latestTransfer != null) {
+                    HairlineDivider()
+                    InlineLatestTransferStrip(
+                        record = latestTransfer,
+                        onOpenActivity = { showActivity = true },
+                        onOpenFile = {
+                            val uri = latestTransfer.savedUri
+                            if (uri != null) {
+                                openReceivedFile(context, uri, latestTransfer.mimeType, phoneSaveFolderLabel)
+                            } else {
+                                showActivity = true
+                            }
+                        }
+                    )
+                }
             }
-        }
-    }
-}
 
-@Composable
-private fun FileSheetHeader(
-    onRefresh: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Files",
-                color = DeckColors.InkPrimary,
-                fontFamily = DeckFonts.Interface,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp
-            )
-            Text(
-                text = "Two-way Mac & Android transfer",
-                color = DeckColors.InkMuted,
-                fontFamily = DeckFonts.Interface,
-                fontSize = 12.sp
+            HairlineDivider(DeckColors.HairlineStrong)
+            DestinationActionTray(
+                phoneSaveFolderLabel = phoneSaveFolderLabel,
+                hasCustomPhoneSaveFolder = hasCustomPhoneSaveFolder,
+                macDisplayPath = macDisplayPath,
+                onPickPhoneFolder = onPickPhoneFolder,
+                onResetPhoneFolder = onResetPhoneFolder,
+                onPickFilesToSend = onPickFilesToSend
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SheetIconTile(icon = Icons.Rounded.Refresh, description = "Refresh Mac files", onClick = onRefresh)
-            SheetIconTile(icon = Icons.Rounded.Close, description = "Close files", onClick = onDismiss)
-        }
     }
 }
 
 @Composable
-private fun SheetIconTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(shape)
-            .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = DeckColors.InkSecondary,
-            modifier = Modifier.size(16.dp)
-        )
-    }
-}
-
-@Composable
-private fun FileSheetTabs(
-    selectedTab: Int,
+private fun FilesTopBar(
+    showActivity: Boolean,
     transferCount: Int,
-    macFileCount: Int,
-    onSelectTab: (Int) -> Unit
+    activeCount: Int,
+    onBack: () -> Unit,
+    onToggleActivity: () -> Unit,
+    onRefresh: () -> Unit
 ) {
-    val shape = RoundedCornerShape(11.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .height(52.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val tLabel = if (transferCount > 0) "Transfers ($transferCount)" else "Transfers"
-        val mLabel = if (macFileCount > 0) "Mac files ($macFileCount)" else "Mac files"
-        FileTabChip(tLabel, selectedTab == 0, Modifier.weight(1f)) { onSelectTab(0) }
-        FileTabChip(mLabel, selectedTab == 1, Modifier.weight(1f)) { onSelectTab(1) }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back",
+                tint = DeckColors.InkPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        Text(
+            text = if (showActivity) "Transfers" else "Files",
+            color = DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 17.sp,
+            modifier = Modifier.weight(1f)
+        )
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleActivity)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (!showActivity && activeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
+                )
+            }
+            val label = when {
+                showActivity -> "Browse"
+                transferCount > 0 -> "Activity ($transferCount)"
+                else -> "Activity"
+            }
+            Text(
+                text = label,
+                color = if (showActivity || activeCount > 0) DeckColors.InkPrimary else DeckColors.InkSecondary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp
+            )
+        }
+
+        if (!showActivity) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRefresh),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh",
+                    tint = DeckColors.InkMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun FileTabChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+private fun QuickRootTabs(
+    selectedRoot: String,
+    onSelectRoot: (String) -> Unit
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .clip(shape)
-            .background(if (selected) DeckColors.SurfaceRaised else Color.Transparent)
-            .border(1.dp, if (selected) DeckColors.HairlineStrong else Color.Transparent, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    val roots = remember {
+        listOf(
+            "home" to "Home",
+            "desktop" to "Desktop",
+            "documents" to "Documents",
+            "downloads" to "Downloads"
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        roots.forEach { (key, label) ->
+            val selected = selectedRoot.equals(key, ignoreCase = true)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable { onSelectRoot(key) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = label,
+                    color = if (selected) DeckColors.InkPrimary else DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 13.sp,
+                    maxLines = 1
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.72f)
+                        .height(2.dp)
+                        .background(if (selected) DeckColors.InkPrimary else Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PathBreadcrumbStrip(
+    displayPath: String,
+    parentPath: String?,
+    itemCount: Int,
+    onNavigateUp: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .background(PathBarSurface)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (parentPath != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { onNavigateUp(parentPath) }
+                    .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowUpward,
+                    contentDescription = "Parent folder",
+                    tint = DeckColors.InkPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Up",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(DeckColors.HairlineStrong)
+            )
+        }
+
         Text(
-            text = label,
-            color = if (selected) DeckColors.InkPrimary else DeckColors.InkMuted,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 12.sp
+            text = displayPath.ifBlank { "~/Downloads" },
+            color = DeckColors.InkSecondary,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontSize = 11.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        Text(
+            text = if (itemCount == 1) "1 item" else "$itemCount items",
+            color = DeckColors.InkMuted,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontSize = 11.sp,
+                fontFeatureSettings = "tnum"
+            )
         )
     }
 }
 
 @Composable
-private fun TransfersListPane(
-    transfers: List<FileTransferRecord>,
-    onCancel: (String) -> Unit,
-    onOpenUri: (String, String) -> Unit
+private fun MacDirectoryList(
+    items: List<MacFileItem>,
+    onOpenDirectory: (String) -> Unit,
+    onPullFile: (MacFileItem) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val listShape = RoundedCornerShape(14.dp)
-    if (transfers.isEmpty()) {
+    if (items.isEmpty()) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(listShape)
-                .background(DeckColors.SurfaceRecessed)
-                .border(1.dp, DeckColors.Hairline, listShape)
-                .padding(18.dp)
+            modifier = modifier.padding(24.dp),
+            contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "No transfers yet. Send any file above, pull a file from Mac files, or share from Gallery / WhatsApp → PhoneDeck.",
-                color = DeckColors.InkSecondary,
+                text = "Folder is empty",
+                color = DeckColors.InkMuted,
                 fontFamily = DeckFonts.Interface,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp
+                fontSize = 13.sp
             )
         }
         return
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 360.dp)
-            .clip(listShape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, listShape)
-    ) {
-        itemsIndexed(transfers, key = { _, item -> item.transferId }) { idx, rec ->
-            TransferRow(
-                record = rec,
-                onCancel = { onCancel(rec.transferId) },
-                onOpen = {
-                    rec.savedUri?.let { onOpenUri(it, rec.mimeType) }
+    LazyColumn(modifier = modifier) {
+        itemsIndexed(items, key = { _, item -> item.path }) { idx, item ->
+            DirectoryEntryRow(
+                item = item,
+                onClick = {
+                    if (item.isDirectory) onOpenDirectory(item.path) else onPullFile(item)
                 }
             )
-            if (idx < transfers.lastIndex) {
+            if (idx < items.lastIndex) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
+                        .padding(start = 52.dp)
                         .height(1.dp)
                         .background(DeckColors.Hairline)
                 )
@@ -338,32 +447,387 @@ private fun TransfersListPane(
 }
 
 @Composable
-private fun TransferRow(
-    record: FileTransferRecord,
-    onCancel: () -> Unit,
-    onOpen: () -> Unit
+private fun DirectoryEntryRow(
+    item: MacFileItem,
+    onClick: () -> Unit
 ) {
-    val isOutgoing = record.direction == "phone_to_mac"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = if (item.isDirectory) Icons.Rounded.Folder else iconForFile(item.name, item.mimeType),
+            contentDescription = null,
+            tint = if (item.isDirectory) DeckColors.InkPrimary else DeckColors.InkSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+
+        Text(
+            text = item.name,
+            color = DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = if (item.isDirectory) FontWeight.Medium else FontWeight.Normal,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        if (item.isDirectory) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Open folder",
+                tint = DeckColors.InkMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        } else {
+            Text(
+                text = formatFileSize(item.sizeBytes),
+                color = DeckColors.InkMuted,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                )
+            )
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = "Download to phone",
+                tint = DeckColors.InkSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineLatestTransferStrip(
+    record: FileTransferRecord,
+    onOpenActivity: () -> Unit,
+    onOpenFile: () -> Unit
+) {
     val progress = if (record.totalBytes > 0L) {
         (record.transferredBytes.toFloat() / record.totalBytes.toFloat()).coerceIn(0f, 1f)
-    } else if (record.status == FileTransferStatus.COMPLETED) 1f else 0f
+    } else 1f
+    val isActive = record.status == FileTransferStatus.ACTIVE
+    val canOpen = record.status == FileTransferStatus.COMPLETED &&
+        record.direction == "mac_to_phone" &&
+        !record.savedUri.isNullOrBlank()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .background(PathBarSurface)
+            .clickable(onClick = onOpenActivity)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when (record.status) {
+                            FileTransferStatus.ACTIVE -> DeckColors.SignalRed
+                            FileTransferStatus.COMPLETED -> DeckColors.SemanticPositive
+                            else -> DeckColors.InkMuted
+                        }
+                    )
+            )
+            Text(
+                text = record.fileName,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (canOpen) {
+                Text(
+                    text = "Open",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clickable(onClick = onOpenFile)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            } else {
+                val meta = when (record.status) {
+                    FileTransferStatus.ACTIVE -> "${(progress * 100).toInt()}%"
+                    FileTransferStatus.COMPLETED -> "Verified"
+                    FileTransferStatus.FAILED -> "Failed"
+                    FileTransferStatus.CANCELLED -> "Cancelled"
+                }
+                Text(
+                    text = meta,
+                    color = DeckColors.InkSecondary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    )
+                )
+            }
+        }
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(DeckColors.HairlineStrong)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(DeckColors.InkPrimary)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DestinationActionTray(
+    phoneSaveFolderLabel: String,
+    hasCustomPhoneSaveFolder: Boolean,
+    macDisplayPath: String,
+    onPickPhoneFolder: () -> Unit,
+    onResetPhoneFolder: () -> Unit,
+    onPickFilesToSend: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TraySurface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onPickPhoneFolder)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Phone folder",
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(84.dp)
+                )
+                Text(
+                    text = phoneSaveFolderLabel,
+                    color = DeckColors.InkPrimary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.5.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hasCustomPhoneSaveFolder) {
+                    Text(
+                        text = "Reset",
+                        color = DeckColors.InkMuted,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clickable(onClick = onResetPhoneFolder)
+                            .padding(horizontal = 4.dp)
+                    )
+                }
+                Text(
+                    text = "Change",
+                    color = DeckColors.InkSecondary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Mac target",
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(84.dp)
+                )
+                Text(
+                    text = macDisplayPath.ifBlank { "~/Downloads" },
+                    color = DeckColors.InkSecondary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.5.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        val ctaShape = RoundedCornerShape(10.dp)
+        val shortTarget = macDisplayPath.ifBlank { "~/Downloads" }
+            .substringAfterLast('/')
+            .ifBlank { "Home" }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(ctaShape)
+                .background(DeckColors.SurfaceInverted)
+                .clickable(onClick = onPickFilesToSend)
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                imageVector = Icons.Rounded.Upload,
+                contentDescription = null,
+                tint = DeckColors.Canvas,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Send files to $shortTarget",
+                color = DeckColors.Canvas,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransfersActivityList(
+    transfers: List<FileTransferRecord>,
+    phoneSaveFolderLabel: String,
+    onCancel: (String) -> Unit,
+    onOpenUri: (String, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (transfers.isEmpty()) {
+        Box(
+            modifier = modifier.padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "No transfers yet",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp
+                )
+                Text(
+                    text = "Incoming files save to $phoneSaveFolderLabel",
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        return
+    }
+
+    LazyColumn(modifier = modifier) {
+        itemsIndexed(transfers, key = { _, item -> item.transferId }) { idx, rec ->
+            TransferActivityRow(
+                record = rec,
+                onCancel = { onCancel(rec.transferId) },
+                onOpen = {
+                    val uri = rec.savedUri
+                    if (uri != null) onOpenUri(uri, rec.mimeType)
+                }
+            )
+            if (idx < transfers.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 52.dp)
+                        .height(1.dp)
+                        .background(DeckColors.Hairline)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferActivityRow(
+    record: FileTransferRecord,
+    onCancel: () -> Unit,
+    onOpen: () -> Unit
+) {
+    val progress = if (record.totalBytes > 0L) {
+        (record.transferredBytes.toFloat() / record.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else if (record.status == FileTransferStatus.COMPLETED) 1f else 0f
+
+    val dirLabel = if (record.direction == "phone_to_mac") "To Mac" else "From Mac"
+    val statusDetail = when (record.status) {
+        FileTransferStatus.ACTIVE -> {
+            val speed = if (record.speedBytesPerSec > 0L) " · ${formatFileSize(record.speedBytesPerSec)}/s" else ""
+            "$dirLabel · ${formatFileSize(record.transferredBytes)} / ${formatFileSize(record.totalBytes)}$speed"
+        }
+        FileTransferStatus.COMPLETED -> {
+            val verified = if (record.sha256Verified) " · Verified" else ""
+            val dest = record.savedPathLabel?.let { " · $it" } ?: ""
+            "$dirLabel · ${formatFileSize(record.totalBytes)}$verified$dest"
+        }
+        FileTransferStatus.FAILED -> "$dirLabel · ${record.error ?: "Failed"}"
+        FileTransferStatus.CANCELLED -> "$dirLabel · Cancelled"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = iconForFile(record.fileName, record.mimeType),
                 contentDescription = null,
                 tint = DeckColors.InkSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -374,30 +838,16 @@ private fun TransferRow(
                     color = DeckColors.InkPrimary,
                     fontFamily = DeckFonts.Interface,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val dirLabel = if (isOutgoing) "To Mac" else "From Mac"
-                val meta = when (record.status) {
-                    FileTransferStatus.ACTIVE -> {
-                        val pct = (progress * 100).toInt()
-                        val spd = if (record.speedBytesPerSec > 0) " · ${formatFileSize(record.speedBytesPerSec)}/s" else ""
-                        "$dirLabel · $pct%$spd"
-                    }
-                    FileTransferStatus.COMPLETED -> {
-                        val ver = if (record.sha256Verified) " · Verified" else ""
-                        "$dirLabel · ${formatFileSize(record.totalBytes)}$ver"
-                    }
-                    FileTransferStatus.FAILED -> record.error ?: "Transfer failed"
-                    FileTransferStatus.CANCELLED -> "Cancelled"
-                }
                 Text(
-                    text = meta,
+                    text = statusDetail,
                     color = if (record.status == FileTransferStatus.FAILED) DeckColors.SignalRed else DeckColors.InkMuted,
                     style = TextStyle(
                         fontFamily = DeckFonts.Mono,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontFeatureSettings = "tnum"
                     ),
                     maxLines = 1,
@@ -407,65 +857,30 @@ private fun TransferRow(
 
             when {
                 record.status == FileTransferStatus.ACTIVE -> {
-                    Box(
+                    Text(
+                        text = "Cancel",
+                        color = DeckColors.InkSecondary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DeckColors.Surface)
-                            .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onCancel),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cancel transfer",
-                            tint = DeckColors.InkSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                            .clickable(onClick = onCancel)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
-                record.status == FileTransferStatus.COMPLETED && !isOutgoing && record.savedUri != null -> {
-                    Row(
+                record.status == FileTransferStatus.COMPLETED &&
+                    record.direction == "mac_to_phone" &&
+                    !record.savedUri.isNullOrBlank() -> {
+                    Text(
+                        text = "Open",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
                         modifier = Modifier
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(DeckColors.Surface)
-                            .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(8.dp))
                             .clickable(onClick = onOpen)
-                            .padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Open",
-                            color = DeckColors.InkPrimary,
-                            fontFamily = DeckFonts.Interface,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open file",
-                            tint = DeckColors.InkPrimary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
-                record.status == FileTransferStatus.COMPLETED -> {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(DeckColors.SemanticPositive.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Completed",
-                            tint = DeckColors.SemanticPositive,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -474,15 +889,15 @@ private fun TransferRow(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(DeckColors.Surface)
+                    .padding(start = 32.dp)
+                    .height(2.dp)
+                    .background(DeckColors.HairlineStrong)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
                         .fillMaxWidth(progress)
-                        .background(if (isOutgoing) DeckColors.SurfaceInverted else DeckColors.SignalRed)
+                        .fillMaxHeight()
+                        .background(DeckColors.InkPrimary)
                 )
             }
         }
@@ -490,133 +905,38 @@ private fun TransferRow(
 }
 
 @Composable
-private fun MacFilesBrowserPane(
-    selectedFolder: String,
-    files: List<MacFileItem>,
-    onSelectFolder: (String) -> Unit,
-    onPullFile: (MacFileItem) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf("downloads" to "Downloads", "desktop" to "Desktop", "documents" to "Documents").forEach { (key, title) ->
-                val selected = selectedFolder.equals(key, ignoreCase = true)
-                val shape = RoundedCornerShape(9.dp)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(32.dp)
-                        .clip(shape)
-                        .background(if (selected) DeckColors.SurfaceInverted else DeckColors.Surface)
-                        .border(1.dp, if (selected) DeckColors.SurfaceInverted else DeckColors.Hairline, shape)
-                        .clickable { onSelectFolder(key) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        color = if (selected) DeckColors.Canvas else DeckColors.InkSecondary,
-                        fontFamily = DeckFonts.Interface,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 11.5.sp
-                    )
-                }
-            }
-        }
+private fun HairlineDivider(color: Color = DeckColors.Hairline) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(color)
+    )
+}
 
-        val listShape = RoundedCornerShape(14.dp)
-        if (files.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(listShape)
-                    .background(DeckColors.SurfaceRecessed)
-                    .border(1.dp, DeckColors.Hairline, listShape)
-                    .padding(18.dp)
-            ) {
-                Text(
-                    text = "No files in Mac ${selectedFolder.replaceFirstChar { it.uppercase() }}.",
-                    color = DeckColors.InkMuted,
-                    fontFamily = DeckFonts.Interface,
-                    fontSize = 12.5.sp
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 330.dp)
-                    .clip(listShape)
-                    .background(DeckColors.SurfaceRecessed)
-                    .border(1.dp, DeckColors.Hairline, listShape)
-            ) {
-                itemsIndexed(files, key = { _, item -> item.path }) { idx, file ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPullFile(file) }
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
-                            contentDescription = null,
-                            tint = DeckColors.InkSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = file.name,
-                                color = DeckColors.InkPrimary,
-                                fontFamily = DeckFonts.Interface,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = formatFileSize(file.sizeBytes),
-                                color = DeckColors.InkMuted,
-                                style = TextStyle(
-                                    fontFamily = DeckFonts.Mono,
-                                    fontSize = 10.sp,
-                                    fontFeatureSettings = "tnum"
-                                )
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(DeckColors.Surface)
-                                .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(9.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = "Download ${file.name}",
-                                tint = DeckColors.InkPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    if (idx < files.lastIndex) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp)
-                                .height(1.dp)
-                                .background(DeckColors.Hairline)
-                        )
-                    }
-                }
-            }
+private fun iconForFile(name: String, mimeType: String): ImageVector {
+    val lower = name.lowercase(Locale.US)
+    return when {
+        mimeType.startsWith("image/") || lower.endsWith(".png") || lower.endsWith(".jpg") ||
+            lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".heic") -> Icons.Rounded.Image
+        mimeType.startsWith("video/") || lower.endsWith(".mp4") || lower.endsWith(".mov") ||
+            lower.endsWith(".mkv") -> Icons.Rounded.Movie
+        mimeType.startsWith("audio/") || lower.endsWith(".mp3") || lower.endsWith(".wav") ||
+            lower.endsWith(".m4a") || lower.endsWith(".flac") -> Icons.Rounded.AudioFile
+        mimeType == "application/pdf" || lower.endsWith(".pdf") -> Icons.Rounded.PictureAsPdf
+        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+    }
+}
+
+private fun openReceivedFile(context: android.content.Context, uriStr: String, mime: String, fallbackFolder: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(uriStr), mime.ifBlank { "*/*" })
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "Saved in $fallbackFolder", Toast.LENGTH_SHORT).show()
     }
 }
 

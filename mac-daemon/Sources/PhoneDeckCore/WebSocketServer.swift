@@ -765,12 +765,19 @@ public actor WebSocketServer {
         let req = env.payload
         Task { [weak self] in
             guard let self else { return }
-            let files = await self.fileBridge.listMacFiles(folder: req.folder)
+            let listing = await self.fileBridge.listMacDirectory(folder: req.folder, path: req.path)
             await self.sendToSession(
                 sessionId,
                 envelope: WireEnvelope(
                     type: .macFilesList,
-                    payload: MacFilesListPayload(requestId: req.requestId, folder: req.folder, files: files)
+                    payload: MacFilesListPayload(
+                        requestId: req.requestId,
+                        folder: listing.folderKey,
+                        currentPath: listing.currentPath,
+                        displayPath: listing.displayPath,
+                        parentPath: listing.parentPath,
+                        files: listing.items
+                    )
                 )
             )
         }
@@ -787,7 +794,7 @@ public actor WebSocketServer {
                         requestId: UUID().uuidString,
                         actionId: "file.pull",
                         ok: false,
-                        message: "File not in Downloads, Desktop, or Documents",
+                        message: "File not accessible inside Home directory",
                         durationMs: 0
                     )
                 ),

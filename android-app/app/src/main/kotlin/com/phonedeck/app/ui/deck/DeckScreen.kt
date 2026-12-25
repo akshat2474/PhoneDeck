@@ -127,7 +127,19 @@ fun DeckRoute(
     ) { uris ->
         if (uris.isNotEmpty()) {
             haptics.keyRelease()
-            transport.sendFileUrisToMac(uris)
+            transport.sendFileUrisToMac(
+                uris = uris,
+                destinationDir = session.macFilesPath.ifBlank { null }
+            )
+        }
+    }
+
+    val phoneFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            haptics.keyRelease()
+            transport.setPhoneSaveFolder(treeUri)
         }
     }
 
@@ -334,17 +346,41 @@ fun DeckRoute(
         FileTransferSheetDialog(
             transfers = session.fileTransfers,
             macFolder = session.macFilesFolder,
+            macPath = session.macFilesPath,
+            macDisplayPath = session.macFilesDisplayPath,
+            macParentPath = session.macFilesParentPath,
             macFiles = session.macFiles,
+            phoneSaveFolderLabel = session.phoneSaveFolderLabel,
+            hasCustomPhoneSaveFolder = session.hasCustomPhoneSaveFolder,
             onPickFilesToSend = {
                 haptics.keyPress()
                 filePickerLauncher.launch(arrayOf("*/*"))
             },
-            onSelectMacFolder = { folder ->
-                transport.queryMacFiles(folder)
+            onSelectMacRoot = { folder ->
+                haptics.keyPress()
+                transport.queryMacFiles(folder = folder, path = null)
+            },
+            onOpenMacDirectory = { dirPath ->
+                haptics.keyPress()
+                transport.queryMacFiles(path = dirPath)
+            },
+            onRefreshCurrentDir = {
+                transport.queryMacFiles(
+                    folder = session.macFilesFolder,
+                    path = session.macFilesPath.ifBlank { null }
+                )
             },
             onPullMacFile = { file ->
                 haptics.keyPress()
                 transport.pullMacFile(file.path)
+            },
+            onPickPhoneFolder = {
+                haptics.keyPress()
+                phoneFolderPickerLauncher.launch(null)
+            },
+            onResetPhoneFolder = {
+                haptics.keyPress()
+                transport.setPhoneSaveFolder(null)
             },
             onCancelTransfer = { id ->
                 haptics.portKilled()

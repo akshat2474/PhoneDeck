@@ -98,12 +98,21 @@ public struct MacTransferRecord: Sendable, Equatable, Identifiable {
 public actor FileTransferBridge {
     private struct IncomingTransfer {
         let offer: FileOfferPayload
+        let destinationDirectory: URL
         let tempURL: URL
         let handle: FileHandle
         var hasher: SHA256
         var receivedBytes: Int64
         var nextExpectedSeq: UInt32
         var chunksSinceAck: Int
+    }
+
+    public struct DirectoryListing: Sendable, Equatable {
+        public let folderKey: String
+        public let currentPath: String
+        public let displayPath: String
+        public let parentPath: String?
+        public let items: [MacFileItem]
     }
 
     public let downloadsDirectory: URL
@@ -182,9 +191,33 @@ public actor FileTransferBridge {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    public static func homeRootDirectory() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    public static func isPathInsideHome(_ url: URL) -> Bool {
+        let homePath = homeRootDirectory().path
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return targetPath == homePath || targetPath.hasPrefix(homePath + "/")
+    }
+
+    public static func displayPath(for url: URL) -> String {
+        let homePath = homeRootDirectory().path
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if targetPath == homePath {
+            return "~"
+        }
+        if targetPath.hasPrefix(homePath + "/") {
+            return "~" + targetPath.dropFirst(homePath.count)
+        }
+        return targetPath
+    }
+
     public static func allowedBrowseDirectory(for folder: String) -> URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = homeRootDirectory()
         switch folder.lowercased() {
+        case "home", "~":
+            return home
         case "desktop":
             return home.appendingPathComponent("Desktop", isDirectory: true)
         case "documents":
@@ -194,49 +227,118 @@ public actor FileTransferBridge {
         }
     }
 
-    public static func isAuthorizedPullPath(_ rawPath: String) -> URL? {
-        let candidate = URL(fileURLWithPath: rawPath).standardizedFileURL.resolvingSymlinksInPath()
-        let allowedRoots = ["downloads", "desktop", "documents"].map {
-            allowedBrowseDirectory(for: $0).standardizedFileURL.resolvingSymlinksInPath().path
-        }
-        let targetPath = candidate.path
-        guard allowedRoots.contains(where: { targetPath.hasPrefix($0 + "/") }) else {
+    public static func resolveDirectoryPath(_ rawPath: String?) -> URL? {
+        guard let trimmed = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let candidate = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
+        guard isPathInsideHome(candidate) else { return nil }
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: targetPath, isDirectory: &isDir), !isDir.boolValue else {
+        guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue else {
             return nil
         }
         return candidate
     }
 
-    public func listMacFiles(folder: String, limit: Int = 40) -> [MacFileItem] {
-        let dir = Self.allowedBrowseDirectory(for: folder)
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isHiddenKey]
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
-            return []
+    public static func isAuthorizedPullPath(_ rawPath: String) -> URL? {
+        let expanded = (rawPath as NSString).expandingTildeInPath
+        let candidate = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
+        guard isPathInsideHome(candidate) else {
+            return nil
         }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), !isDir.boolValue else {
+            return nil
+        }
+        return candidate
+    }
 
-        var items: [MacFileItem] = []
+    public func listMacDirectory(folder: String, path: String? = nil, limit: Int = 120) -> DirectoryListing {
+        let dir = Self.resolveDirectoryPath(path) ?? Self.allowedBrowseDirectory(for: folder)
+        let resolvedDir = dir.standardizedFileURL.resolvingSymlinksInPath()
+        let homePath = Self.homeRootDirectory().path
+        let parentPath: String? = (resolvedDir.path != homePath && Self.isPathInsideHome(resolvedDir.deletingLastPathComponent()))
+            ? resolvedDir.deletingLastPathComponent().path
+            : nil
+
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey,
+            .isDirectoryKey,
+            .isPackageKey,
+            .fileSizeKey,
+            .contentModificationDateKey,
+            .isHiddenKey
+        ]
+        let urls = (try? fm.contentsOfDirectory(at: resolvedDir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+
+        var dirs: [MacFileItem] = []
+        var files: [MacFileItem] = []
         for url in urls {
             guard let vals = try? url.resourceValues(forKeys: Set(keys)),
-                  vals.isRegularFile == true,
                   vals.isHidden != true else {
                 continue
             }
-            let size = Int64(vals.fileSize ?? 0)
             let modMs = Int64(((vals.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000.0).rounded())
-            items.append(MacFileItem(
-                name: url.lastPathComponent,
-                path: url.path,
-                sizeBytes: size,
-                modifiedMs: modMs,
-                mimeType: Self.mimeType(for: url)
-            ))
+            if vals.isDirectory == true && vals.isPackage != true {
+                dirs.append(MacFileItem(
+                    name: url.lastPathComponent,
+                    path: url.path,
+                    sizeBytes: 0,
+                    modifiedMs: modMs,
+                    mimeType: "inode/directory",
+                    isDirectory: true
+                ))
+            } else if vals.isRegularFile == true {
+                let size = Int64(vals.fileSize ?? 0)
+                files.append(MacFileItem(
+                    name: url.lastPathComponent,
+                    path: url.path,
+                    sizeBytes: size,
+                    modifiedMs: modMs,
+                    mimeType: Self.mimeType(for: url),
+                    isDirectory: false
+                ))
+            }
         }
-        items.sort { $0.modifiedMs > $1.modifiedMs }
-        return Array(items.prefix(limit))
+        dirs.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        files.sort { $0.modifiedMs > $1.modifiedMs }
+        let combined = Array((dirs + files).prefix(limit))
+
+        let inferredKey: String
+        let lowerPath = resolvedDir.path.lowercased()
+        if resolvedDir.path == homePath {
+            inferredKey = "home"
+        } else if lowerPath.hasPrefix(homePath.lowercased() + "/desktop") {
+            inferredKey = "desktop"
+        } else if lowerPath.hasPrefix(homePath.lowercased() + "/documents") {
+            inferredKey = "documents"
+        } else if lowerPath.hasPrefix(homePath.lowercased() + "/downloads") {
+            inferredKey = "downloads"
+        } else {
+            inferredKey = folder
+        }
+
+        return DirectoryListing(
+            folderKey: inferredKey,
+            currentPath: resolvedDir.path,
+            displayPath: Self.displayPath(for: resolvedDir),
+            parentPath: parentPath,
+            items: combined
+        )
+    }
+
+    public func listMacFiles(folder: String, limit: Int = 40) -> [MacFileItem] {
+        listMacDirectory(folder: folder, path: nil, limit: limit).items
+    }
+
+    private func resolveIncomingDestinationDirectory(_ rawDir: String?) -> URL {
+        if let custom = Self.resolveDirectoryPath(rawDir),
+           FileManager.default.isWritableFile(atPath: custom.path) {
+            return custom
+        }
+        return downloadsDirectory
     }
 
     // MARK: - Receiving (Phone -> Mac)
@@ -249,12 +351,14 @@ public actor FileTransferBridge {
             return (false, "Invalid file size")
         }
         do {
-            try FileManager.default.createDirectory(at: downloadsDirectory, withIntermediateDirectories: true)
-            let tempURL = downloadsDirectory.appendingPathComponent(".\(uuid.uuidString).part")
+            let targetDir = resolveIncomingDestinationDirectory(offer.destinationDir)
+            try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            let tempURL = targetDir.appendingPathComponent(".\(uuid.uuidString).part")
             FileManager.default.createFile(atPath: tempURL.path, contents: nil)
             let handle = try FileHandle(forWritingTo: tempURL)
             incoming[uuid] = IncomingTransfer(
                 offer: offer,
+                destinationDirectory: targetDir,
                 tempURL: tempURL,
                 handle: handle,
                 hasher: SHA256(),
@@ -262,10 +366,6 @@ public actor FileTransferBridge {
                 nextExpectedSeq: 0,
                 chunksSinceAck: 0
             )
-            // Handle 0-byte empty file immediately
-            if offer.sizeBytes == 0 {
-                return (true, nil)
-            }
             return (true, nil)
         } catch {
             return (false, error.localizedDescription)
@@ -320,8 +420,9 @@ public actor FileTransferBridge {
                     ))
                 }
 
-                let destURL = Self.uniqueDestinationURL(in: downloadsDirectory, fileName: state.offer.fileName)
+                let destURL = Self.uniqueDestinationURL(in: state.destinationDirectory, fileName: state.offer.fileName)
                 try FileManager.default.moveItem(at: state.tempURL, to: destURL)
+                let prettyPath = Self.displayPath(for: destURL)
                 let record = MacTransferRecord(
                     id: state.offer.transferId,
                     fileName: destURL.lastPathComponent,
@@ -335,7 +436,7 @@ public actor FileTransferBridge {
                     FileCompletePayload(
                         transferId: state.offer.transferId,
                         ok: true,
-                        savedPath: destURL.path,
+                        savedPath: prettyPath,
                         sha256Verified: true
                     ),
                     record

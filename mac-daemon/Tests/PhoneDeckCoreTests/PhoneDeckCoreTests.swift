@@ -424,9 +424,47 @@ final class PhoneDeckCoreTests: XCTestCase {
         XCTAssertTrue(done.ok)
         XCTAssertTrue(done.sha256Verified)
         XCTAssertEqual(record.sizeBytes, Int64(fullPayload.count))
-        let savedPath = try XCTUnwrap(done.savedPath)
+        let savedPath = try XCTUnwrap(record.savedPath)
         let diskBytes = try Data(contentsOf: URL(fileURLWithPath: savedPath))
         XCTAssertEqual(diskBytes, fullPayload)
+
+        // Home-jail enforcement: paths outside ~ must be rejected for browsing & pulling
+        XCTAssertNil(FileTransferBridge.resolveDirectoryPath("/etc"))
+        XCTAssertNil(FileTransferBridge.isAuthorizedPullPath("/etc/passwd"))
+        let homeListing = await bridge.listMacDirectory(folder: "home", path: nil)
+        XCTAssertEqual(homeListing.displayPath, "~")
+        XCTAssertNil(homeListing.parentPath)
+        XCTAssertTrue(homeListing.items.contains(where: { $0.isDirectory }))
+
+        // Custom destinationDir inside ~ routes upload directly into chosen subfolder
+        let customSubdir = FileTransferBridge.homeRootDirectory()
+            .appendingPathComponent("Downloads/PhoneDeck/.test_custom_dest_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: customSubdir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: customSubdir) }
+
+        let customId = UUID()
+        let miniData = Data("PhoneDeck custom destination check".utf8)
+        let customOffer = FileOfferPayload(
+            transferId: customId.uuidString,
+            fileName: "custom.txt",
+            sizeBytes: Int64(miniData.count),
+            mimeType: "text/plain",
+            sha256: "",
+            direction: "phone_to_mac",
+            destinationDir: customSubdir.path
+        )
+        let customStart = await bridge.beginIncomingTransfer(customOffer)
+        XCTAssertTrue(customStart.ok)
+        let customRes = await bridge.appendIncomingChunk(
+            BinaryFileChunkCodec.DecodedChunk(transferId: customId, seq: 0, isFinal: true, payload: miniData)
+        )
+        guard case .completed(let customDone, let customRec) = customRes else {
+            XCTFail("Expected custom destination completion")
+            return
+        }
+        XCTAssertTrue(customDone.ok)
+        XCTAssertTrue((customRec.savedPath ?? "").hasPrefix(customSubdir.path))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(customRec.savedPath))), miniData)
     }
 }
 

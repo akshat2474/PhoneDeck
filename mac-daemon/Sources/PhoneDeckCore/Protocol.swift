@@ -830,6 +830,7 @@ public struct FileOfferPayload: Codable, Sendable, Equatable {
     public let mimeType: String
     public let sha256: String
     public let direction: String // "mac_to_phone" | "phone_to_mac"
+    public let destinationDir: String?
 
     public init(
         transferId: String,
@@ -837,7 +838,8 @@ public struct FileOfferPayload: Codable, Sendable, Equatable {
         sizeBytes: Int64,
         mimeType: String = "application/octet-stream",
         sha256: String = "",
-        direction: String
+        direction: String,
+        destinationDir: String? = nil
     ) {
         self.transferId = transferId
         self.fileName = fileName
@@ -845,6 +847,7 @@ public struct FileOfferPayload: Codable, Sendable, Equatable {
         self.mimeType = mimeType
         self.sha256 = sha256
         self.direction = direction
+        self.destinationDir = destinationDir
     }
 }
 
@@ -894,11 +897,13 @@ public struct FileCancelPayload: Codable, Sendable, Equatable {
 
 public struct QueryMacFilesPayload: Codable, Sendable, Equatable {
     public let requestId: String
-    public let folder: String // "downloads" | "desktop" | "documents"
+    public let folder: String // "home" | "downloads" | "desktop" | "documents"
+    public let path: String?
 
-    public init(requestId: String, folder: String = "downloads") {
+    public init(requestId: String, folder: String = "downloads", path: String? = nil) {
         self.requestId = requestId
         self.folder = folder
+        self.path = path
     }
 }
 
@@ -909,24 +914,46 @@ public struct MacFileItem: Codable, Sendable, Equatable, Identifiable {
     public let sizeBytes: Int64
     public let modifiedMs: Int64
     public let mimeType: String
+    public let isDirectory: Bool
 
-    public init(name: String, path: String, sizeBytes: Int64, modifiedMs: Int64, mimeType: String) {
+    public init(
+        name: String,
+        path: String,
+        sizeBytes: Int64,
+        modifiedMs: Int64,
+        mimeType: String,
+        isDirectory: Bool = false
+    ) {
         self.name = name
         self.path = path
         self.sizeBytes = sizeBytes
         self.modifiedMs = modifiedMs
         self.mimeType = mimeType
+        self.isDirectory = isDirectory
     }
 }
 
 public struct MacFilesListPayload: Codable, Sendable, Equatable {
     public let requestId: String
     public let folder: String
+    public let currentPath: String
+    public let displayPath: String
+    public let parentPath: String?
     public let files: [MacFileItem]
 
-    public init(requestId: String, folder: String, files: [MacFileItem]) {
+    public init(
+        requestId: String,
+        folder: String,
+        currentPath: String = "",
+        displayPath: String = "",
+        parentPath: String? = nil,
+        files: [MacFileItem]
+    ) {
         self.requestId = requestId
         self.folder = folder
+        self.currentPath = currentPath
+        self.displayPath = displayPath
+        self.parentPath = parentPath
         self.files = files
     }
 }
