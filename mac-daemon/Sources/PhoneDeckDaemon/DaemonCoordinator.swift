@@ -24,8 +24,12 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var transferNotice: String?
     private var lastSystemControlState: SystemControlStatePayload?
     public private(set) var serverError: String?
+    public private(set) var updateState: UpdateState = .idle
+    public private(set) var autoInstallUpdates: Bool = UserDefaults.standard.object(forKey: "phonedeck.autoInstallUpdates") as? Bool ?? true
 
     public let hardware: HostHardwareInfo
+    private let updateChecker = UpdateChecker()
+    private var updateTask: Task<Void, Never>?
     private let authManager: AuthManager
     private let profileStore: ProfileStore
     private let telemetrySampler: TelemetrySampler
@@ -90,6 +94,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
             }
 
             startTelemetryLoop()
+            startUpdateLoop()
         }
     }
 
@@ -309,6 +314,80 @@ public final class DaemonCoordinator: DeckServerDelegate {
     }
 
     // MARK: - Private
+
+    public func setAutoInstallUpdates(_ enabled: Bool) {
+        autoInstallUpdates = enabled
+        UserDefaults.standard.set(enabled, forKey: "phonedeck.autoInstallUpdates")
+    }
+
+    public func checkForUpdates(manual: Bool = false) {
+        if case .downloading = updateState { return }
+        if case .installing = updateState { return }
+        if manual {
+            updateState = .checking
+        }
+        let checker = updateChecker
+        let current = UpdateChecker.currentAppVersion()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let release = try await checker.checkLatest(currentVersion: current) {
+                    self.updateState = .available(release)
+                    if !manual && self.autoInstallUpdates && self.connectedClients.isEmpty && Bundle.main.bundleURL.pathExtension == "app" {
+                        self.installAvailableUpdate()
+                    }
+                } else if manual {
+                    self.updateState = .upToDate(current: current.description)
+                }
+            } catch {
+                if manual {
+                    self.updateState = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    public func installAvailableUpdate() {
+        guard case .available(let release) = updateState else { return }
+        let checker = updateChecker
+        let versionLabel = release.version.description
+        updateState = .downloading(version: versionLabel, progress: 0.0)
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let dmgURL = try await checker.downloadAndVerify(update: release) { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        self?.updateState = .downloading(version: versionLabel, progress: progress)
+                    }
+                }
+                self.updateState = .installing(version: versionLabel)
+                try checker.stageAndSpawnInstaller(
+                    dmgURL: dmgURL,
+                    targetAppBundle: Bundle.main.bundleURL,
+                    currentPid: getpid()
+                )
+                self.quitDaemon()
+            } catch {
+                self.updateState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    public func openReleasePage(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    private func startUpdateLoop() {
+        updateTask?.cancel()
+        updateTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            while !Task.isCancelled {
+                self?.checkForUpdates(manual: false)
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
+    }
 
     private func refreshAuthState() async {
         self.pin = await authManager.currentPin

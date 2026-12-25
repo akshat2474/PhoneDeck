@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DAEMON_DIR="$ROOT_DIR/mac-daemon"
 DIST_DIR="$ROOT_DIR/dist"
+APP_VERSION="${PHONEDECK_VERSION:-$(cat "$ROOT_DIR/VERSION" 2>/dev/null | tr -d '[:space:]' || echo 1.0.0)}"
 APP_BUNDLE="${PHONEDECK_APP_BUNDLE:-/Applications/PhoneDeck.app}"
 if [ ! -w "$(dirname "$APP_BUNDLE")" ]; then
   APP_BUNDLE="$HOME/Applications/PhoneDeck.app"
@@ -23,7 +24,7 @@ cp "$BIN_PATH" "$STAGE_BUNDLE/Contents/MacOS/PhoneDeckDaemon"
 
 cp "$ROOT_DIR/assets/icon/AppIcon.icns" "$STAGE_BUNDLE/Contents/Resources/AppIcon.icns"
 
-cat > "$STAGE_BUNDLE/Contents/Info.plist" <<'PLIST'
+cat > "$STAGE_BUNDLE/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -43,9 +44,9 @@ cat > "$STAGE_BUNDLE/Contents/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${APP_VERSION}</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>

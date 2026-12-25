@@ -56,6 +56,7 @@ Prebuilt, verified binaries are published directly on [GitHub Releases](https://
 - **Auto-Morphing App Profiles** — Event-driven `NSWorkspace` focus detection automatically swaps your 8-keycap console across **Brave**, **Finder**, **Xcode**, **Antigravity**, **VS Code**, **Chrome**, and **Discord**.
 - **2-Way Dual Clipboard** — View both Mac and Android clipboards side-by-side and paste straight from your phone into the active Mac app in one tap.
 - **2-Way Binary File Hub** — Browse your entire Mac Home directory tree from Android, choose any phone destination folder (SAF), send files to Mac, or pull files with **SHA-256 verification** and instant open.
+- **SHA-256 Verified Auto-Updates** — Both the macOS Menu Bar app and Android app check GitHub Releases automatically, verify `SHA256SUMS.txt`, and install new versions seamlessly (atomic post-exit DMG replacement on macOS; native `FileProvider` APK installer on Android).
 - **Zero Cloud & Local Security** — Rotating 6-digit PIN with brute-force lockout, QR / `phonedeck://` deep-link pairing, HMAC-SHA256 tokens stored in hardware-backed Android Keystore (excluded from cloud backups), and one-click device revocation in the Menu Bar.
 
 ---
@@ -93,10 +94,11 @@ For sub-millisecond USB mode:
 ```
 Or scan the Menu Bar QR code with your phone camera (opens `phonedeck://` directly) or tap your discovered Mac card over local Wi-Fi.
 
-### 3. Build Release Artifacts (`.dmg` + `.apk` + `SHA256SUMS.txt`)
+### 3. Publish a New Version (Auto-Updates Mac, Android & Website)
 ```bash
-./scripts/package-release.sh 1.0.0
+./scripts/release.sh 1.1.0 "Release notes here"
 ```
+This bumps `VERSION` and `android-app/app/build.gradle.kts`, runs all tests, packages and verifies the `.dmg`, `.apk`, and `SHA256SUMS.txt`, pushes the tag, and publishes a GitHub Release—automatically rolling out to every macOS user, Android user, and the [live website](https://phonedeck-psi.vercel.app).
 
 ### 4. Run All Tests & Benchmarks
 ```bash

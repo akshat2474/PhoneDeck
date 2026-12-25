@@ -78,6 +78,8 @@ import com.phonedeck.app.data.transport.FileTransferStatus
 import com.phonedeck.app.data.transport.ScreenStreamStats
 import com.phonedeck.app.data.transport.ScreenVideoFrame
 import com.phonedeck.app.data.transport.TelemetryFrame
+import com.phonedeck.app.data.update.AppUpdateManager
+import com.phonedeck.app.data.update.AppUpdateUiState
 import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
 import com.phonedeck.app.ui.components.ConnectionLauncherView
@@ -109,9 +111,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun DeckRoute(
     transport: DeckTransportManager,
-    haptics: HapticEngine
+    haptics: HapticEngine,
+    updater: AppUpdateManager? = null
 ) {
     val session by transport.deckState.collectAsStateWithLifecycle()
+    val updateState by (updater?.state ?: remember { MutableStateFlow<AppUpdateUiState>(AppUpdateUiState.Idle) }).collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showPairingDialog by remember { mutableStateOf(false) }
     var pairingHostOverride by remember { mutableStateOf<String?>(null) }
@@ -203,6 +207,16 @@ fun DeckRoute(
             connectingDeviceId = session.connectingDeviceId,
             connectionStatusDetail = session.connectionStatusDetail,
             authError = session.authError,
+            updateState = updateState,
+            onInstallUpdate = { update ->
+                haptics.keyPress()
+                updater?.downloadAndInstall(update)
+            },
+            onLaunchDownloadedUpdate = { file ->
+                haptics.keyPress()
+                updater?.launchPackageInstaller(file)
+            },
+            onDismissUpdate = { updater?.dismiss() },
             onConnectSavedDevice = { device, targetMode ->
                 haptics.keyPress()
                 transport.connectToSavedDevice(device, initialMode = targetMode)

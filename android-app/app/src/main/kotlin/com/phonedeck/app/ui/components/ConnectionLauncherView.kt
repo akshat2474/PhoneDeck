@@ -45,6 +45,8 @@ import com.phonedeck.app.data.transport.DeckWorkspaceMode
 import com.phonedeck.app.data.transport.DiscoveredMac
 import com.phonedeck.app.data.transport.SavedDeviceRegistry
 import com.phonedeck.app.data.transport.SavedMacDevice
+import com.phonedeck.app.data.update.AndroidReleaseUpdate
+import com.phonedeck.app.data.update.AppUpdateUiState
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 import java.io.File
@@ -57,6 +59,10 @@ fun ConnectionLauncherView(
     connectingDeviceId: String?,
     connectionStatusDetail: String?,
     authError: String?,
+    updateState: AppUpdateUiState = AppUpdateUiState.Idle,
+    onInstallUpdate: (AndroidReleaseUpdate) -> Unit = {},
+    onLaunchDownloadedUpdate: (File) -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
     onConnectSavedDevice: (SavedMacDevice, DeckWorkspaceMode) -> Unit,
     onRemoveSavedDevice: (String) -> Unit,
     onPairNearbyMac: (DiscoveredMac) -> Unit,
@@ -77,6 +83,16 @@ fun ConnectionLauncherView(
     ) {
         Spacer(modifier = Modifier.height(14.dp))
         LauncherHeaderBar()
+
+        if (updateState !is AppUpdateUiState.Idle) {
+            Spacer(modifier = Modifier.height(12.dp))
+            LauncherUpdateBanner(
+                state = updateState,
+                onInstall = onInstallUpdate,
+                onLaunchApk = onLaunchDownloadedUpdate,
+                onDismiss = onDismissUpdate
+            )
+        }
 
         if (!authError.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(14.dp))
@@ -828,6 +844,146 @@ private fun loadHostThumbnail(path: String?): ImageBitmap? {
     return runCatching {
         BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
     }.getOrNull()
+}
+
+@Composable
+private fun LauncherUpdateBanner(
+    state: AppUpdateUiState,
+    onInstall: (AndroidReleaseUpdate) -> Unit,
+    onLaunchApk: (File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DeckColors.Surface)
+            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        when (state) {
+            AppUpdateUiState.Idle -> Unit
+            is AppUpdateUiState.Available -> {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Update v${state.update.version}",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "SHA-256 verified APK ready",
+                        color = DeckColors.InkSecondary,
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DeckColors.InkPrimary)
+                        .clickable { onInstall(state.update) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Install",
+                        color = DeckColors.Canvas,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            is AppUpdateUiState.Downloading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = DeckColors.InkPrimary
+                )
+                Text(
+                    text = "Downloading v${state.version} · ${(state.progress * 100).toInt()}%",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            is AppUpdateUiState.ReadyToInstall -> {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SemanticPositive)
+                )
+                Text(
+                    text = "v${state.version} verified",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DeckColors.InkPrimary)
+                        .clickable { onLaunchApk(state.apkFile) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Open installer",
+                        color = DeckColors.Canvas,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            is AppUpdateUiState.Error -> {
+                Text(
+                    text = state.message,
+                    color = DeckColors.SignalRed,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (state.retryUpdate != null) {
+                    Text(
+                        text = "Retry",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clickable { onInstall(state.retryUpdate) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Dismiss",
+                        color = DeckColors.InkSecondary,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 private fun formatRelativeTime(timestampMs: Long): String {

@@ -19,6 +19,9 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
+            if shouldShowUpdateBanner {
+                updateBanner
+            }
             pairingCard
             fileTransferSection
             contextSection
@@ -302,10 +305,122 @@ struct MenuBarView: View {
         }
     }
 
+    private var shouldShowUpdateBanner: Bool {
+        if case .idle = coordinator.updateState { return false }
+        return true
+    }
+
+    @ViewBuilder
+    private var updateBanner: some View {
+        switch coordinator.updateState {
+        case .idle:
+            EmptyView()
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Checking for updates…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(MenuPalette.inkSecondary)
+                Spacer()
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        case .upToDate(let current):
+            HStack {
+                Circle().fill(MenuPalette.positive).frame(width: 6, height: 6)
+                Text("Up to date · v\(current)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(MenuPalette.inkSecondary)
+                Spacer()
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        case .available(let release):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Circle().fill(MenuPalette.signalRed).frame(width: 6, height: 6)
+                    Text("Update available · v\(release.version.description)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                    Spacer()
+                }
+                HStack(spacing: 8) {
+                    Button("Install & Restart") { coordinator.installAvailableUpdate() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(MenuPalette.canvas)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(MenuPalette.inkPrimary)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    Button("Notes") { coordinator.openReleasePage(release.releaseURL) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                    Spacer()
+                }
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        case .downloading(let version, let progress):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Downloading v\(version)…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                    Spacer()
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                }
+                ProgressView(value: progress)
+                    .tint(MenuPalette.inkPrimary)
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        case .installing(let version):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Verifying & installing v\(version)…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(MenuPalette.inkPrimary)
+                Spacer()
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        case .failed(let message):
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(MenuPalette.signalRed)
+                    .lineLimit(2)
+                Spacer()
+                Button("Retry") { coordinator.checkForUpdates(manual: true) }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MenuPalette.inkPrimary)
+            }
+            .padding(10)
+            .background(MenuPalette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
+        }
+    }
+
     private var footerActions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             quietLinkButton("Profiles") { coordinator.openProfilesConfig() }
-            quietLinkButton("New PIN") { coordinator.rotatePin() }
+            quietLinkButton("Updates") { coordinator.checkForUpdates(manual: true) }
             Spacer()
             quietLinkButton("Restart") { coordinator.restartDaemon() }
             quietLinkButton("Quit") { coordinator.quitDaemon() }

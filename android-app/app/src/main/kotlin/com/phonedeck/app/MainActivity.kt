@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
             PhoneDeckTheme {
                 DeckRoute(
                     transport = viewModel.transport,
-                    haptics = viewModel.haptics
+                    haptics = viewModel.haptics,
+                    updater = viewModel.updater
                 )
             }
         }
