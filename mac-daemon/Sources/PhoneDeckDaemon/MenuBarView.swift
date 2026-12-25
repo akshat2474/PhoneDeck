@@ -3,14 +3,14 @@ import PhoneDeckCore
 import SwiftUI
 
 private enum MenuPalette {
-    static let canvas = Color(red: 0.055, green: 0.055, blue: 0.063)
-    static let surface = Color(red: 0.086, green: 0.086, blue: 0.098)
-    static let hairline = Color(red: 0.937, green: 0.914, blue: 0.871).opacity(0.10)
-    static let inkPrimary = Color(red: 0.937, green: 0.914, blue: 0.871)
-    static let inkSecondary = Color(red: 0.624, green: 0.600, blue: 0.565)
-    static let inkMuted = Color(red: 0.435, green: 0.416, blue: 0.388)
-    static let ember = Color(red: 1.0, green: 0.353, blue: 0.122)
-    static let positive = Color(red: 0.298, green: 0.765, blue: 0.541)
+    static let canvas = Color(red: 0.035, green: 0.035, blue: 0.043)
+    static let surface = Color(red: 0.067, green: 0.067, blue: 0.078)
+    static let hairline = Color.white.opacity(0.09)
+    static let inkPrimary = Color(red: 0.957, green: 0.957, blue: 0.965)
+    static let inkSecondary = Color(red: 0.612, green: 0.612, blue: 0.651)
+    static let inkMuted = Color(red: 0.365, green: 0.365, blue: 0.400)
+    static let signalRed = Color(red: 0.843, green: 0.098, blue: 0.129)
+    static let positive = Color(red: 0.176, green: 0.831, blue: 0.514)
 }
 
 struct MenuBarView: View {
@@ -19,9 +19,7 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
-            hairlineDivider
-            pairingSection
-            hairlineDivider
+            pairingCard
             contextSection
             if !coordinator.pairedDevices.isEmpty {
                 hairlineDivider
@@ -33,7 +31,7 @@ struct MenuBarView: View {
             footerActions
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 312)
         .background(MenuPalette.canvas)
         .preferredColorScheme(.dark)
         .onAppear { coordinator.setMenuBarVisible(true) }
@@ -48,13 +46,18 @@ struct MenuBarView: View {
 
     private var headerSection: some View {
         HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("PhoneDeck")
-                    .font(.system(size: 16, weight: .medium, design: .serif))
-                    .foregroundStyle(MenuPalette.inkPrimary)
-                Text("\(coordinator.hardware.chipName.replacingOccurrences(of: "Apple ", with: "")) · :\(coordinator.port)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(MenuPalette.inkMuted)
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(MenuPalette.signalRed)
+                    .frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("PhoneDeck")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                    Text("\(coordinator.hardware.chipName.replacingOccurrences(of: "Apple ", with: "")) · :\(coordinator.port)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(MenuPalette.inkMuted)
+                }
             }
             Spacer()
             HStack(spacing: 6) {
@@ -62,8 +65,8 @@ struct MenuBarView: View {
                     .fill(coordinator.connectedClients.isEmpty ? MenuPalette.inkMuted : MenuPalette.positive)
                     .frame(width: 6, height: 6)
                 Text(connectionLabel)
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(MenuPalette.inkSecondary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(coordinator.connectedClients.isEmpty ? MenuPalette.inkSecondary : MenuPalette.inkPrimary)
             }
         }
     }
@@ -71,24 +74,24 @@ struct MenuBarView: View {
     private var connectionLabel: String {
         let count = coordinator.connectedClients.count
         if count == 0 { return coordinator.usbOnly ? "USB only" : "Listening" }
-        return count == 1 ? "1 connected" : "\(count) connected"
+        return count == 1 ? "Connected" : "\(count) connected"
     }
 
-    private var pairingSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private var pairingCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
                 if let qr = makeQRCodeImage(from: coordinator.pairingURI) {
                     Image(nsImage: qr)
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 80, height: 80)
-                        .padding(4)
-                        .background(MenuPalette.inkPrimary)
+                        .frame(width: 76, height: 76)
+                        .padding(5)
+                        .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Pairing PIN (auto-rotates)")
+                    Text("Pairing PIN")
                         .font(.system(size: 11))
                         .foregroundStyle(MenuPalette.inkMuted)
                     Text(coordinator.pin)
@@ -98,15 +101,19 @@ struct MenuBarView: View {
                     Text("\(coordinator.pairingHost):\(coordinator.port)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(MenuPalette.inkSecondary)
-                    Text("USB · adb reverse tcp:\(coordinator.port)")
-                        .font(.system(size: 10, design: .monospaced))
+                    Text(coordinator.usbOnly ? "Loopback only" : "USB + LAN active")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(MenuPalette.inkMuted)
                 }
             }
 
+            Rectangle()
+                .fill(MenuPalette.hairline)
+                .frame(height: 1)
+
             HStack {
-                Text("USB-only loopback (disable LAN)")
-                    .font(.system(size: 11))
+                Text("USB-only loopback")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(MenuPalette.inkSecondary)
                 Spacer()
                 Toggle("", isOn: Binding(
@@ -118,17 +125,24 @@ struct MenuBarView: View {
                 .labelsHidden()
             }
         }
+        .padding(12)
+        .background(MenuPalette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(MenuPalette.hairline, lineWidth: 1)
+        )
     }
 
     private var contextSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            metricRow(label: "Focused app", value: coordinator.activeAppName, emphasize: true)
+            metricRow(label: "Active app", value: coordinator.activeAppName, emphasize: true)
             metricRow(label: "Deck", value: coordinator.activeProfileName, emphasize: false)
             if let t = coordinator.lastTelemetry {
                 let ramGb = Double(t.ramUsedBytes) / 1_073_741_824.0
                 metricRow(
                     label: "System",
-                    value: String(format: "CPU %d%% · %.1f GB · %d%%", Int(t.cpuTotalPct), ramGb, t.batteryPct),
+                    value: String(format: "%d%% CPU · %.1f GB · %d%%", Int(t.cpuTotalPct), ramGb, t.batteryPct),
                     emphasize: false
                 )
             }
@@ -144,7 +158,7 @@ struct MenuBarView: View {
                 HStack {
                     Text(device.deviceName)
                         .font(.system(size: 12))
-                        .foregroundStyle(MenuPalette.inkSecondary)
+                        .foregroundStyle(MenuPalette.inkPrimary)
                         .lineLimit(1)
                     Spacer()
                     Button("Revoke") {
@@ -152,7 +166,7 @@ struct MenuBarView: View {
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(MenuPalette.ember)
+                    .foregroundStyle(MenuPalette.signalRed)
                 }
             }
         }
@@ -161,11 +175,11 @@ struct MenuBarView: View {
     private func metricRow(label: String, value: String, emphasize: Bool) -> some View {
         HStack {
             Text(label)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(MenuPalette.inkMuted)
             Spacer()
             Text(value)
-                .font(.system(size: 12, weight: emphasize ? .medium : .regular, design: emphasize ? .default : .monospaced))
+                .font(.system(size: 11.5, weight: emphasize ? .medium : .regular, design: emphasize ? .default : .monospaced))
                 .foregroundStyle(emphasize ? MenuPalette.inkPrimary : MenuPalette.inkSecondary)
         }
     }
@@ -184,7 +198,7 @@ struct MenuBarView: View {
             )
             if !coordinator.permissions.accessibility || !coordinator.permissions.screenRecording {
                 HStack {
-                    Text("After rebuild, remove (-) & re-add app, then Restart")
+                    Text("Toggle off/on in System Settings, then restart")
                         .font(.system(size: 10))
                         .foregroundStyle(MenuPalette.inkMuted)
                     Spacer()
@@ -193,8 +207,8 @@ struct MenuBarView: View {
             }
             if let err = coordinator.serverError, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 10))
-                    .foregroundStyle(MenuPalette.ember)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(MenuPalette.signalRed)
             }
         }
     }
@@ -202,7 +216,7 @@ struct MenuBarView: View {
     private func permissionRow(title: String, granted: Bool, onGrant: @escaping () -> Void) -> some View {
         HStack {
             Circle()
-                .fill(granted ? MenuPalette.positive : MenuPalette.ember)
+                .fill(granted ? MenuPalette.positive : MenuPalette.signalRed)
                 .frame(width: 6, height: 6)
             Text(title)
                 .font(.system(size: 12))
@@ -215,7 +229,7 @@ struct MenuBarView: View {
             } else {
                 Button("Grant", action: onGrant)
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(MenuPalette.canvas)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
@@ -238,9 +252,9 @@ struct MenuBarView: View {
     private func quietLinkButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12))
+                .font(.system(size: 11.5))
                 .foregroundStyle(MenuPalette.inkSecondary)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .padding(.vertical, 4)
                 .contentShape(Rectangle())
         }

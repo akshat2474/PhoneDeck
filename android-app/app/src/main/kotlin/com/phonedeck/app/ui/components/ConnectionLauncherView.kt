@@ -1,5 +1,12 @@
 package com.phonedeck.app.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,20 +23,28 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phonedeck.app.data.transport.DiscoveredMac
@@ -61,55 +76,365 @@ fun ConnectionLauncherView(
         modifier = modifier
             .fillMaxSize()
             .background(DeckColors.Canvas)
-            .dotMatrixBackdrop(spacing = 12.dp, dotRadius = 0.85.dp)
             .safeDrawingPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        LauncherHeader(discoveredCount = discoveredMacs.size)
+        LauncherTopBar(discoveredCount = discoveredMacs.size)
 
         if (!authError.isNullOrBlank()) {
-            StatusBanner(
-                text = authError,
-                accent = DeckColors.SignalRed
+            Spacer(modifier = Modifier.height(12.dp))
+            InlineNotice(text = authError, isError = true)
+        }
+
+        when {
+            savedDevices.isEmpty() -> {
+                EmptyLauncherStage(
+                    nearbyUnsaved = nearbyUnsaved,
+                    onPairNearbyMac = onPairNearbyMac,
+                    onOpenManualPairing = onOpenManualPairing,
+                    onDemoMode = onDemoMode,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            savedDevices.size == 1 && nearbyUnsaved.isEmpty() -> {
+                val primary = savedDevices.first()
+                SingleMacHeroStage(
+                    device = primary,
+                    discoveredMacs = discoveredMacs,
+                    isConnecting = connectingDeviceId == primary.id,
+                    statusDetail = if (connectingDeviceId == primary.id) connectionStatusDetail else null,
+                    onConnect = { onConnectSavedDevice(primary) },
+                    onRemove = { onRemoveSavedDevice(primary.id) },
+                    onOpenManualPairing = onOpenManualPairing,
+                    onDemoMode = onDemoMode,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            else -> {
+                MultiMacLauncherStage(
+                    savedDevices = savedDevices,
+                    nearbyUnsaved = nearbyUnsaved,
+                    discoveredMacs = discoveredMacs,
+                    connectingDeviceId = connectingDeviceId,
+                    connectionStatusDetail = connectionStatusDetail,
+                    onConnectSavedDevice = onConnectSavedDevice,
+                    onRemoveSavedDevice = onRemoveSavedDevice,
+                    onPairNearbyMac = onPairNearbyMac,
+                    onOpenManualPairing = onOpenManualPairing,
+                    onDemoMode = onDemoMode,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LauncherTopBar(discoveredCount: Int) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SignalRed)
             )
-        } else if (!connectionStatusDetail.isNullOrBlank() && connectingDeviceId == null) {
-            StatusBanner(
-                text = connectionStatusDetail,
-                accent = DeckColors.InkPrimary
+            Text(
+                text = "PhoneDeck",
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                letterSpacing = (-0.2).sp
             )
         }
 
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (discoveredCount > 0) DeckColors.SemanticPositive else DeckColors.InkMuted
+                    )
+            )
+            Text(
+                text = if (discoveredCount > 0) "LAN online" else "Scanning LAN",
+                color = DeckColors.InkSecondary,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum"
+                )
+            )
+        }
+    }
+}
+
+/**
+ * Composes the entire viewport around the user's single primary Mac so there is zero dead void
+ * and no generic rectangular list card.
+ */
+@Composable
+private fun SingleMacHeroStage(
+    device: SavedMacDevice,
+    discoveredMacs: List<DiscoveredMac>,
+    isConnecting: Boolean,
+    statusDetail: String?,
+    onConnect: () -> Unit,
+    onRemove: () -> Unit,
+    onOpenManualPairing: () -> Unit,
+    onDemoMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveOnLan = remember(device, discoveredMacs) {
+        SavedDeviceRegistry.isLiveOnLan(device, discoveredMacs)
+    }
+    val resolvedLan = remember(device, discoveredMacs) {
+        SavedDeviceRegistry.resolveLanCandidate(device, discoveredMacs)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.weight(0.75f))
+
+        MacHardwareVisual(
+            chipLabel = shortChipLabel(device.chipName),
+            liveOnLan = liveOnLan,
+            isConnecting = isConnecting,
+            height = 228.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !isConnecting, onClick = onConnect)
+        )
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        Text(
+            text = device.hostName,
+            color = DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 26.sp,
+            letterSpacing = (-0.5).sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val metaParts = buildList {
+            add(device.chipName)
+            resolvedLan?.host?.let { add(it) }
+            add(formatRelativeTime(device.lastConnectedAtMs))
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isConnecting -> DeckColors.SignalRed
+                            liveOnLan -> DeckColors.SemanticPositive
+                            else -> DeckColors.InkMuted
+                        }
+                    )
+            )
+            Text(
+                text = metaParts.joinToString(" · "),
+                color = DeckColors.InkSecondary,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        PrimaryConnectButton(
+            label = if (isConnecting) (statusDetail ?: "Connecting…") else "Connect",
+            isConnecting = isConnecting,
+            onClick = onConnect,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = if (liveOnLan) {
+                "USB first, automatic LAN fallback ready"
+            } else {
+                "Tries USB tunnel first, then saved LAN address"
+            },
+            color = DeckColors.InkMuted,
+            fontFamily = DeckFonts.Interface,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DeckColors.Hairline)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuietFooterAction(label = "Pair another Mac", onClick = onOpenManualPairing)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                QuietFooterAction(label = "Forget", onClick = onRemove, muted = true)
+                QuietFooterAction(label = "Demo", onClick = onDemoMode, muted = true)
+            }
+        }
+    }
+}
+
+/**
+ * Asymmetric layout for 2+ saved Macs or discovered nearby Macs:
+ * the most recent Mac gets the sculptural stage, secondary Macs sit as quiet hairline rows below.
+ */
+@Composable
+private fun MultiMacLauncherStage(
+    savedDevices: List<SavedMacDevice>,
+    nearbyUnsaved: List<DiscoveredMac>,
+    discoveredMacs: List<DiscoveredMac>,
+    connectingDeviceId: String?,
+    connectionStatusDetail: String?,
+    onConnectSavedDevice: (SavedMacDevice) -> Unit,
+    onRemoveSavedDevice: (String) -> Unit,
+    onPairNearbyMac: (DiscoveredMac) -> Unit,
+    onOpenManualPairing: () -> Unit,
+    onDemoMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val primary = savedDevices.first()
+    val others = savedDevices.drop(1)
+    val primaryLive = remember(primary, discoveredMacs) {
+        SavedDeviceRegistry.isLiveOnLan(primary, discoveredMacs)
+    }
+    val primaryLan = remember(primary, discoveredMacs) {
+        SavedDeviceRegistry.resolveLanCandidate(primary, discoveredMacs)
+    }
+    val primaryConnecting = connectingDeviceId == primary.id
+
+    Column(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            item(key = "header_saved") {
-                LauncherSectionHeader(
-                    code = "01",
-                    title = "SAVED MACS",
-                    meta = "USB FIRST · LAN AUTO"
-                )
+            item(key = "featured_primary") {
+                Spacer(modifier = Modifier.height(18.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    MacHardwareVisual(
+                        chipLabel = shortChipLabel(primary.chipName),
+                        liveOnLan = primaryLive,
+                        isConnecting = primaryConnecting,
+                        height = 164.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !primaryConnecting) { onConnectSavedDevice(primary) }
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = primary.hostName,
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 21.sp,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = buildList {
+                            add(primary.chipName)
+                            primaryLan?.host?.let { add(it) }
+                            add(formatRelativeTime(primary.lastConnectedAtMs))
+                        }.joinToString(" · "),
+                        color = DeckColors.InkSecondary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    PrimaryConnectButton(
+                        label = if (primaryConnecting) {
+                            connectionStatusDetail ?: "Connecting…"
+                        } else {
+                            "Connect · USB / LAN"
+                        },
+                        isConnecting = primaryConnecting,
+                        onClick = { onConnectSavedDevice(primary) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
             }
 
-            if (savedDevices.isEmpty()) {
-                item(key = "empty_saved") {
-                    EmptySavedDevicesModule()
+            if (others.isNotEmpty()) {
+                item(key = "other_saved_header") {
+                    SectionCaption(label = "Other saved Macs")
                 }
-            } else {
-                itemsIndexed(savedDevices, key = { _, item -> item.id }) { index, device ->
+                items(others, key = { it.id }) { device ->
                     val isConnecting = connectingDeviceId == device.id
-                    val liveOnLan = SavedDeviceRegistry.isLiveOnLan(device, discoveredMacs)
-                    val resolvedLan = SavedDeviceRegistry.resolveLanCandidate(device, discoveredMacs)
-                    SavedMacDeviceCard(
-                        index = index + 1,
-                        device = device,
-                        resolvedLanHost = resolvedLan?.host,
-                        liveOnLan = liveOnLan,
+                    val live = SavedDeviceRegistry.isLiveOnLan(device, discoveredMacs)
+                    val lan = SavedDeviceRegistry.resolveLanCandidate(device, discoveredMacs)
+                    SecondaryDeviceRow(
+                        title = device.hostName,
+                        subtitle = if (isConnecting) {
+                            connectionStatusDetail ?: "Connecting…"
+                        } else {
+                            buildList {
+                                add(device.chipName)
+                                lan?.host?.let { add(it) }
+                            }.joinToString(" · ")
+                        },
+                        trailingMeta = formatRelativeTime(device.lastConnectedAtMs),
+                        liveDotColor = when {
+                            isConnecting -> DeckColors.SignalRed
+                            live -> DeckColors.SemanticPositive
+                            else -> DeckColors.InkMuted
+                        },
                         isConnecting = isConnecting,
-                        statusDetail = if (isConnecting) connectionStatusDetail else null,
                         onClick = { onConnectSavedDevice(device) },
                         onRemove = { onRemoveSavedDevice(device.id) }
                     )
@@ -117,17 +442,12 @@ fun ConnectionLauncherView(
             }
 
             if (nearbyUnsaved.isNotEmpty()) {
-                item(key = "header_nearby") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LauncherSectionHeader(
-                        code = "02",
-                        title = "NEARBY ON LAN",
-                        meta = "${nearbyUnsaved.size} FOUND"
-                    )
+                item(key = "nearby_header") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    SectionCaption(label = "Nearby on LAN")
                 }
-                itemsIndexed(nearbyUnsaved, key = { _, item -> "${item.host}:${item.port}" }) { index, mac ->
-                    NearbyMacCard(
-                        index = index + 1,
+                items(nearbyUnsaved, key = { "${it.host}:${it.port}" }) { mac ->
+                    NearbyMacRow(
                         mac = mac,
                         onClick = { onPairNearbyMac(mac) }
                     )
@@ -135,204 +455,427 @@ fun ConnectionLauncherView(
             }
         }
 
-        LauncherBottomActions(
-            onOpenManualPairing = onOpenManualPairing,
-            onDemoMode = onDemoMode
-        )
-    }
-}
-
-@Composable
-private fun LauncherHeader(discoveredCount: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                DotMatrixText(
-                    text = "PHONEDECK",
-                    dotSize = 2.6.dp,
-                    dotGap = 1.3.dp,
-                    litColor = DeckColors.InkPrimary,
-                    unlitColor = DeckColors.DotDim
-                )
-                Text(
-                    text = "SELECT A MAC TO AUTO-CONNECT",
-                    color = DeckColors.InkMuted,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.8.sp
-                    )
-                )
-            }
-
-            val badgeShape = RoundedCornerShape(8.dp)
-            Row(
-                modifier = Modifier
-                    .clip(badgeShape)
-                    .background(DeckColors.SurfaceRecessed)
-                    .border(1.dp, DeckColors.Hairline, badgeShape)
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (discoveredCount > 0) DeckColors.SemanticPositive else DeckColors.SignalRed
-                        )
-                )
-                Text(
-                    text = if (discoveredCount > 0) "LAN $discoveredCount LIVE" else "LAN SCAN",
-                    color = DeckColors.InkSecondary,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFeatureSettings = "tnum"
-                    )
-                )
-            }
-        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
                 .background(DeckColors.Hairline)
         )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QuietFooterAction(label = "Pair another Mac", onClick = onOpenManualPairing)
+            QuietFooterAction(label = "Preview demo", onClick = onDemoMode, muted = true)
+        }
     }
 }
 
 @Composable
-private fun LauncherSectionHeader(
-    code: String,
-    title: String,
-    meta: String
+private fun EmptyLauncherStage(
+    nearbyUnsaved: List<DiscoveredMac>,
+    onPairNearbyMac: (DiscoveredMac) -> Unit,
+    onOpenManualPairing: () -> Unit,
+    onDemoMode: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = code,
-                color = DeckColors.SignalRed,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp
-                )
+        Spacer(modifier = Modifier.weight(0.75f))
+
+        MacHardwareVisual(
+            chipLabel = "STANDBY",
+            liveOnLan = nearbyUnsaved.isNotEmpty(),
+            isConnecting = false,
+            height = 200.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Connect your Mac",
+            color = DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 24.sp,
+            letterSpacing = (-0.4).sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Pair once with the 6-digit PIN from your Mac menu bar. After that, PhoneDeck connects over USB first and falls back to LAN automatically.",
+            color = DeckColors.InkSecondary,
+            fontFamily = DeckFonts.Interface,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+
+        if (nearbyUnsaved.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(20.dp))
+            SectionCaption(label = "Found on your network")
+            nearbyUnsaved.take(2).forEach { mac ->
+                NearbyMacRow(mac = mac, onClick = { onPairNearbyMac(mac) })
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        PrimaryConnectButton(
+            label = "Pair with Mac",
+            isConnecting = false,
+            onClick = onOpenManualPairing,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        QuietFooterAction(label = "Preview demo", onClick = onDemoMode, muted = true)
+    }
+}
+
+/**
+ * Sculptural anodized MacBook silhouette + live signal-bridge visual built on Canvas.
+ * Carries the visual weight of the screen with real light, bevels, and restrained dot-matrix craft.
+ */
+@Composable
+private fun MacHardwareVisual(
+    chipLabel: String,
+    liveOnLan: Boolean,
+    isConnecting: Boolean,
+    height: Dp,
+    modifier: Modifier = Modifier
+) {
+    val pulseTransition = rememberInfiniteTransition(label = "signalPulse")
+    val pulsePos by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulsePos"
+    )
+
+    Box(
+        modifier = modifier.height(height),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // MacBook lid geometry centered cleanly in the stage
+            val lidW = (w * 0.84f).coerceAtMost(h * 1.48f)
+            val lidH = lidW * 0.63f
+            val lidX = (w - lidW) / 2f
+            val lidY = (h - lidH - 22.dp.toPx()) / 2f
+            val lidRadius = 16.dp.toPx()
+
+            // Outer machined anodized aluminum chassis
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF2B2B33), Color(0xFF141418), Color(0xFF0C0C0F)),
+                    startY = lidY,
+                    endY = lidY + lidH
+                ),
+                topLeft = Offset(lidX, lidY),
+                size = Size(lidW, lidH),
+                cornerRadius = CornerRadius(lidRadius, lidRadius)
             )
-            Text(
-                text = title,
-                color = DeckColors.InkSecondary,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.8.sp
+            // Crisp specular top bezel rim
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0x55FFFFFF), Color(0x18FFFFFF), Color(0x0CFFFFFF)),
+                    startY = lidY,
+                    endY = lidY + lidH
+                ),
+                topLeft = Offset(lidX, lidY),
+                size = Size(lidW, lidH),
+                cornerRadius = CornerRadius(lidRadius, lidRadius),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            // Recessed matte OLED screen well
+            val bezel = 9.dp.toPx()
+            val scrX = lidX + bezel
+            val scrY = lidY + bezel
+            val scrW = lidW - bezel * 2f
+            val scrH = lidH - bezel * 2f
+            val scrRadius = 9.dp.toPx()
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0A0A0D), Color(0xFF050507)),
+                    startY = scrY,
+                    endY = scrY + scrH
+                ),
+                topLeft = Offset(scrX, scrY),
+                size = Size(scrW, scrH),
+                cornerRadius = CornerRadius(scrRadius, scrRadius)
+            )
+
+            // Subtle camera notch tick at top center
+            val notchW = scrW * 0.14f
+            val notchH = 5.dp.toPx()
+            drawRoundRect(
+                color = Color(0xFF141418),
+                topLeft = Offset(scrX + (scrW - notchW) / 2f, scrY),
+                size = Size(notchW, notchH),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            )
+
+            // Precision micro-dot grid inside the screen well
+            val step = 11.dp.toPx()
+            val dotR = 0.85.dp.toPx()
+            var dy = scrY + step * 1.1f
+            while (dy < scrY + scrH - step * 0.7f) {
+                var dx = scrX + step
+                while (dx < scrX + scrW - step * 0.7f) {
+                    drawCircle(
+                        color = Color(0xFF1E1E25),
+                        radius = dotR,
+                        center = Offset(dx, dy)
+                    )
+                    dx += step
+                }
+                dy += step
+            }
+
+            // Corner instrument framing ticks inside the display
+            val tickLen = 7.dp.toPx()
+            val tickInset = 10.dp.toPx()
+            val tickColor = Color(0xFF34343D)
+            val tickStroke = 1.dp.toPx()
+            // Top-left
+            drawLine(tickColor, Offset(scrX + tickInset, scrY + tickInset), Offset(scrX + tickInset + tickLen, scrY + tickInset), tickStroke)
+            drawLine(tickColor, Offset(scrX + tickInset, scrY + tickInset), Offset(scrX + tickInset, scrY + tickInset + tickLen), tickStroke)
+            // Bottom-right
+            val brX = scrX + scrW - tickInset
+            val brY = scrY + scrH - tickInset
+            drawLine(tickColor, Offset(brX, brY), Offset(brX - tickLen, brY), tickStroke)
+            drawLine(tickColor, Offset(brX, brY), Offset(brX, brY - tickLen), tickStroke)
+
+            // Live LED status indicator in top-right of display
+            val ledColor = when {
+                isConnecting -> DeckColors.SignalRed
+                liveOnLan -> DeckColors.SemanticPositive
+                else -> Color(0xFF454550)
+            }
+            drawCircle(
+                color = ledColor,
+                radius = 3.2.dp.toPx(),
+                center = Offset(scrX + scrW - tickInset - 2.dp.toPx(), scrY + tickInset + 2.dp.toPx())
+            )
+
+            // Sculpted aluminum base lip beneath the lid
+            val baseW = lidW * 1.10f
+            val baseH = 9.dp.toPx()
+            val baseX = (w - baseW) / 2f
+            val baseY = lidY + lidH + 3.dp.toPx()
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFF3A3A44), Color(0xFF1C1C22), Color(0xFF0E0E12)),
+                    startY = baseY,
+                    endY = baseY + baseH
+                ),
+                topLeft = Offset(baseX, baseY),
+                size = Size(baseW, baseH),
+                cornerRadius = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
+            )
+            // Center thumb-scoop indent on base lip
+            val scoopW = baseW * 0.16f
+            drawRoundRect(
+                color = Color(0xFF0D0D10),
+                topLeft = Offset((w - scoopW) / 2f, baseY),
+                size = Size(scoopW, 3.dp.toPx()),
+                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+            )
+
+            // Signal-link trace below base (subtle hardware cable/link line)
+            val traceY = baseY + baseH + 14.dp.toPx()
+            val traceW = lidW * 0.42f
+            val traceStart = (w - traceW) / 2f
+            val traceEnd = traceStart + traceW
+            drawLine(
+                color = DeckColors.HairlineStrong,
+                start = Offset(traceStart, traceY),
+                end = Offset(traceEnd, traceY),
+                strokeWidth = 1.dp.toPx()
+            )
+            drawCircle(color = DeckColors.InkMuted, radius = 2.dp.toPx(), center = Offset(traceStart, traceY))
+            drawCircle(
+                color = if (liveOnLan) DeckColors.SemanticPositive else DeckColors.InkMuted,
+                radius = 2.dp.toPx(),
+                center = Offset(traceEnd, traceY)
+            )
+
+            if (isConnecting) {
+                val px = traceStart + traceW * pulsePos
+                drawCircle(
+                    color = DeckColors.SignalRed,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(px, traceY)
                 )
+            }
+        }
+
+        // Centered dot-matrix silicon readout inside the screen well
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(bottom = 18.dp)
+        ) {
+            DotMatrixText(
+                text = chipLabel,
+                dotSize = if (height >= 200.dp) 3.2.dp else 2.5.dp,
+                dotGap = if (height >= 200.dp) 1.5.dp else 1.2.dp,
+                litColor = DeckColors.InkPrimary,
+                unlitColor = DeckColors.DotDim.copy(alpha = 0.55f)
             )
         }
-        Text(
-            text = meta,
-            color = DeckColors.InkMuted,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontSize = 9.5.sp,
-                letterSpacing = 0.4.sp
+    }
+}
+
+@Composable
+private fun PrimaryConnectButton(
+    label: String,
+    isConnecting: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = modifier
+            .height(54.dp)
+            .clip(shape)
+            .background(if (isConnecting) DeckColors.SurfaceRaised else DeckColors.SurfaceInverted)
+            .border(
+                width = 1.dp,
+                color = if (isConnecting) DeckColors.SignalRed else Color.Transparent,
+                shape = shape
             )
+            .clickable(enabled = !isConnecting, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isConnecting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = DeckColors.SignalRed,
+                trackColor = DeckColors.Hairline
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+        }
+        Text(
+            text = label,
+            color = if (isConnecting) DeckColors.InkPrimary else DeckColors.Canvas,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun SavedMacDeviceCard(
-    index: Int,
-    device: SavedMacDevice,
-    resolvedLanHost: String?,
-    liveOnLan: Boolean,
+private fun SectionCaption(label: String) {
+    Text(
+        text = label,
+        color = DeckColors.InkMuted,
+        fontFamily = DeckFonts.Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SecondaryDeviceRow(
+    title: String,
+    subtitle: String,
+    trailingMeta: String,
+    liveDotColor: Color,
     isConnecting: Boolean,
-    statusDetail: String?,
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val borderColor = when {
-        isConnecting -> DeckColors.SignalRed
-        liveOnLan -> DeckColors.HairlineStrong
-        else -> DeckColors.Hairline
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(if (isConnecting) DeckColors.SurfaceRaised else DeckColors.SurfaceRecessed)
-            .border(1.dp, borderColor, shape)
-            .clickable(enabled = !isConnecting, onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DeckColors.Hairline)
+        )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !isConnecting, onClick = onClick)
+                .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(liveDotColor)
+            )
+            Column(
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                DeviceIndexBadge(index = index, active = isConnecting || liveOnLan)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = device.hostName,
-                        color = DeckColors.InkPrimary,
-                        fontFamily = DeckFonts.Interface,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = device.chipName,
-                        color = DeckColors.InkSecondary,
-                        style = TextStyle(
-                            fontFamily = DeckFonts.Mono,
-                            fontSize = 11.sp
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = title,
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = DeckColors.InkMuted,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-
             if (isConnecting) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = DeckColors.SignalRed,
                     trackColor = DeckColors.Hairline
                 )
             } else {
+                Text(
+                    text = trailingMeta,
+                    color = DeckColors.InkMuted,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    )
+                )
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(DeckColors.Surface)
-                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onRemove),
                     contentAlignment = Alignment.Center
                 ) {
@@ -340,113 +883,50 @@ private fun SavedMacDeviceCard(
                         text = "×",
                         color = DeckColors.InkMuted,
                         fontFamily = DeckFonts.Mono,
-                        fontSize = 14.sp
+                        fontSize = 15.sp
                     )
                 }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                MetaTag(
-                    label = "USB → LAN",
-                    accent = DeckColors.InkPrimary
-                )
-                if (liveOnLan) {
-                    MetaTag(
-                        label = "LAN READY",
-                        accent = DeckColors.SemanticPositive
-                    )
-                }
-                if (!resolvedLanHost.isNullOrBlank()) {
-                    MetaTag(
-                        label = resolvedLanHost,
-                        accent = DeckColors.InkMuted
-                    )
-                }
-            }
-
-            Text(
-                text = formatRelativeTime(device.lastConnectedAtMs),
-                color = DeckColors.InkMuted,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 10.sp,
-                    fontFeatureSettings = "tnum"
-                )
-            )
-        }
-
-        if (!statusDetail.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(DeckColors.Surface)
-                    .border(1.dp, DeckColors.SignalRed.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(DeckColors.SignalRed)
-                )
-                Text(
-                    text = statusDetail,
-                    color = DeckColors.InkPrimary,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 11.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
 }
 
 @Composable
-private fun NearbyMacCard(
-    index: Int,
+private fun NearbyMacRow(
     mac: DiscoveredMac,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DeckColors.Hairline)
+        )
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            DeviceIndexBadge(index = index, active = false)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SemanticPositive)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = mac.name,
                     color = DeckColors.InkPrimary,
                     fontFamily = DeckFonts.Interface,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -460,68 +940,30 @@ private fun NearbyMacCard(
                     )
                 )
             }
-        }
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(7.dp))
-                .background(DeckColors.Surface)
-                .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(7.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
             Text(
-                text = "PAIR",
+                text = "Pair",
                 color = DeckColors.InkPrimary,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp
-                )
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp
             )
         }
     }
 }
 
 @Composable
-private fun EmptySavedDevicesModule() {
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = "NO SAVED MACS YET",
-            color = DeckColors.InkPrimary,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                letterSpacing = 0.6.sp
-            )
-        )
-        Text(
-            text = "Pair once with your Mac's 6-digit PIN or QR code. After that, tap your Mac here to auto-connect over USB first, with automatic LAN fallback.",
-            color = DeckColors.InkSecondary,
-            fontFamily = DeckFonts.Interface,
-            fontSize = 13.sp,
-            lineHeight = 19.sp
-        )
-    }
-}
-
-@Composable
-private fun StatusBanner(text: String, accent: Color) {
+private fun InlineNotice(text: String, isError: Boolean) {
     val shape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, accent.copy(alpha = 0.65f), shape)
+            .border(
+                1.dp,
+                if (isError) DeckColors.SignalRed.copy(alpha = 0.6f) else DeckColors.Hairline,
+                shape
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -530,131 +972,56 @@ private fun StatusBanner(text: String, accent: Color) {
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(accent)
+                .background(if (isError) DeckColors.SignalRed else DeckColors.InkPrimary)
         )
         Text(
             text = text,
             color = DeckColors.InkPrimary,
             fontFamily = DeckFonts.Interface,
             fontSize = 12.sp,
-            lineHeight = 16.sp
+            lineHeight = 17.sp
         )
     }
 }
 
 @Composable
-private fun DeviceIndexBadge(index: Int, active: Boolean) {
-    val shape = RoundedCornerShape(9.dp)
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(shape)
-            .background(if (active) DeckColors.SurfaceRaised else DeckColors.Surface)
-            .border(1.dp, if (active) DeckColors.HairlineStrong else DeckColors.Hairline, shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = index.toString().padStart(2, '0'),
-            color = if (active) DeckColors.SignalRed else DeckColors.InkSecondary,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                fontFeatureSettings = "tnum"
-            )
-        )
-    }
-}
-
-@Composable
-private fun MetaTag(label: String, accent: Color) {
-    val shape = RoundedCornerShape(6.dp)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        Text(
-            text = label,
-            color = accent,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = "tnum"
-            )
-        )
-    }
-}
-
-@Composable
-private fun LauncherBottomActions(
-    onOpenManualPairing: () -> Unit,
-    onDemoMode: () -> Unit
+private fun QuietFooterAction(
+    label: String,
+    onClick: () -> Unit,
+    muted: Boolean = false
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val primaryShape = RoundedCornerShape(12.dp)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(48.dp)
-                .clip(primaryShape)
-                .background(DeckColors.SurfaceInverted)
-                .clickable(onClick = onOpenManualPairing),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "+ PAIR NEW MAC",
-                color = DeckColors.Canvas,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.6.sp
-                )
-            )
-        }
+    Text(
+        text = label,
+        color = if (muted) DeckColors.InkMuted else DeckColors.InkSecondary,
+        fontFamily = DeckFonts.Interface,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+    )
+}
 
-        val secondaryShape = RoundedCornerShape(12.dp)
-        Box(
-            modifier = Modifier
-                .width(96.dp)
-                .height(48.dp)
-                .clip(secondaryShape)
-                .background(DeckColors.SurfaceRecessed)
-                .border(1.dp, DeckColors.HairlineStrong, secondaryShape)
-                .clickable(onClick = onDemoMode),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "DEMO",
-                color = DeckColors.InkSecondary,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.6.sp
-                )
-            )
-        }
-    }
+private fun shortChipLabel(chipName: String): String {
+    val cleaned = chipName
+        .replace("Apple ", "", ignoreCase = true)
+        .trim()
+        .uppercase()
+    if (cleaned.isEmpty()) return "MAC"
+    return cleaned.take(9)
 }
 
 private fun formatRelativeTime(timestampMs: Long): String {
-    if (timestampMs <= 0L) return "SAVED"
+    if (timestampMs <= 0L) return "Saved"
     val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
     val minutes = TimeUnit.MILLISECONDS.toMinutes(diffMs)
     val hours = TimeUnit.MILLISECONDS.toHours(diffMs)
     val days = TimeUnit.MILLISECONDS.toDays(diffMs)
     return when {
-        minutes < 1 -> "JUST NOW"
-        minutes < 60 -> "${minutes}M AGO"
-        hours < 24 -> "${hours}H AGO"
-        else -> "${days}D AGO"
+        minutes < 1 -> "Just now"
+        minutes < 60 -> "${minutes}m ago"
+        hours < 24 -> "${hours}h ago"
+        else -> "${days}d ago"
     }
 }

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean monochrome deck silhouette for Android 13+ Material You themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,32h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H31c-2.2,0 -4,-1.8 -4,-4V36c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M59,32h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H59c-2.2,0 -4,-1.8 -4,-4V36c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M31,58h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H31c-2.2,0 -4,-1.8 -4,-4V62c0,-2.2 1.8,-4 4,-4z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M59,58h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H59c-2.2,0 -4,-1.8 -4,-4V62c0,-2.2 1.8,-4 4,-4z" />
+</vector>
