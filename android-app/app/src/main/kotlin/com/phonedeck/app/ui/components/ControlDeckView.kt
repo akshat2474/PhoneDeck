@@ -126,55 +126,81 @@ fun MacControlDeckView(
 ) {
     var showMediaSwitcher by remember { mutableStateOf(false) }
     var showAudioSwitcher by remember { mutableStateOf(false) }
+    var showClipboardSheet by remember { mutableStateOf(false) }
+    val clipboardBridge = rememberAndroidClipboardBridge()
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Live Now Playing Media Hero Card + Source Switcher
-        LiveMediaHeroCard(
-            controlState = controlState,
-            onPlayPause = { onSystemControl("media_play_pause", null, null) },
-            onPrev = { onSystemControl("media_prev", null, null) },
-            onNext = { onSystemControl("media_next", null, null) },
-            onOpenSwitcher = {
-                onSystemControl("refresh_media", null, null)
-                showMediaSwitcher = true
-            }
-        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // 1. Live Now Playing Media Hero Card + Source Switcher
+            LiveMediaHeroCard(
+                controlState = controlState,
+                onPlayPause = { onSystemControl("media_play_pause", null, null) },
+                onPrev = { onSystemControl("media_prev", null, null) },
+                onNext = { onSystemControl("media_next", null, null) },
+                onOpenSwitcher = {
+                    onSystemControl("refresh_media", null, null)
+                    showMediaSwitcher = true
+                }
+            )
 
-        // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Speaker Mute, Brightness + Night Shift)
-        FadersStack(
-            controlState = controlState,
-            onSystemControl = onSystemControl
-        )
+            // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Speaker Mute, Brightness + Night Shift)
+            FadersStack(
+                controlState = controlState,
+                onSystemControl = onSystemControl
+            )
 
-        // 3. Real Daily Mac Stream Deck 2x3 Hardware Keycaps (Audio Out, Mic Mute, Keep Awake, Desktop, Screenshot, Lock)
-        ToolsKeycapMatrix(
-            controlState = controlState,
-            onOpenAudioSwitcher = {
-                if (controlState.audioOutputs.size <= 1) {
-                    onSystemControl("cycle_audio_output", null, null)
-                } else {
-                    showAudioSwitcher = true
+            // 3. Real Daily Mac Stream Deck 2x3 Hardware Keycaps
+            ToolsKeycapMatrix(
+                controlState = controlState,
+                onOpenAudioSwitcher = {
+                    if (controlState.audioOutputs.size <= 1) {
+                        onSystemControl("cycle_audio_output", null, null)
+                    } else {
+                        showAudioSwitcher = true
+                    }
+                },
+                onSystemControl = onSystemControl,
+                onGlobalAction = onGlobalAction
+            )
+
+            // 4. Visual Window Snap & Spaces Hardware Strip
+            WindowSnapHardwareStrip(onSystemControl = onSystemControl)
+
+            Spacer(modifier = Modifier.height(2.dp))
+        }
+
+        // 5. Permanently Pinned Live Dual Clipboard Dock (always visible above the fold)
+        PinnedClipboardDock(
+            macClipboard = controlState.clipboardText,
+            androidClipboard = clipboardBridge.text,
+            onCopyMacToPhone = {
+                val macText = controlState.clipboardText.trim()
+                if (macText.isNotEmpty()) {
+                    clipboardBridge.writeText(macText)
                 }
             },
-            onSystemControl = onSystemControl,
-            onGlobalAction = onGlobalAction
+            onSendPhoneToMac = {
+                val fresh = clipboardBridge.refresh()
+                if (fresh.isNotEmpty()) {
+                    onSystemControl("set_clipboard", null, fresh)
+                } else {
+                    clipboardBridge.notifyEmpty()
+                }
+            },
+            onExpand = {
+                clipboardBridge.refresh()
+                showClipboardSheet = true
+            }
         )
-
-        // 4. Visual Window Snap & Spaces Hardware Strip
-        WindowSnapHardwareStrip(onSystemControl = onSystemControl)
-
-        // 5. True Dual Clipboard Bridge showing actual Mac & Android contents
-        DualClipboardModule(
-            macClipboard = controlState.clipboardText,
-            onSystemControl = onSystemControl
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
     }
 
     if (showMediaSwitcher) {
@@ -198,6 +224,26 @@ fun MacControlDeckView(
                 onSystemControl("set_audio_output", null, device.id)
             },
             onDismiss = { showAudioSwitcher = false }
+        )
+    }
+
+    if (showClipboardSheet) {
+        DualClipboardSheetDialog(
+            macClipboard = controlState.clipboardText,
+            androidClipboard = clipboardBridge.text,
+            onRefreshAndroid = { clipboardBridge.refresh() },
+            onCopyMacToPhone = { text -> clipboardBridge.writeText(text) },
+            onSendPhoneToMac = {
+                val fresh = clipboardBridge.refresh()
+                if (fresh.isNotEmpty()) onSystemControl("set_clipboard", null, fresh)
+                else clipboardBridge.notifyEmpty()
+            },
+            onPastePhoneToMac = {
+                val fresh = clipboardBridge.refresh()
+                if (fresh.isNotEmpty()) onSystemControl("paste_clipboard", null, fresh)
+                else clipboardBridge.notifyEmpty()
+            },
+            onDismiss = { showClipboardSheet = false }
         )
     }
 }
@@ -269,8 +315,8 @@ private fun LiveMediaHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Row 1: Crisp thumbnail / album cover + full-width status, title & artist (zero tight truncation)
             Row(
@@ -750,7 +796,7 @@ private fun FadersStack(
     controlState: SystemControlStatePayload,
     onSystemControl: (String, Double?, String?) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TactileScrubFaderRow(
             label = "VOL",
             value = controlState.volume.toFloat(),
@@ -810,7 +856,7 @@ private fun TactileScrubFaderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp),
+            .height(44.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
@@ -925,8 +971,8 @@ private fun ToolsKeycapMatrix(
         .ifBlank { "SWITCH" }
         .uppercase()
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.Headphones,
                 label = "Audio Out",
@@ -948,7 +994,7 @@ private fun ToolsKeycapMatrix(
                 modifier = Modifier.weight(1f)
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.Coffee,
                 label = "Keep Awake",
@@ -970,7 +1016,7 @@ private fun ToolsKeycapMatrix(
                 modifier = Modifier.weight(1f)
             )
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.CameraAlt,
                 label = "Screenshot",
@@ -1037,19 +1083,19 @@ private fun DeckToolKeycap(
 
     Row(
         modifier = modifier
-            .height(66.dp)
+            .height(54.dp)
             .clip(shape)
             .background(bgBrush)
             .border(width = 1.dp, brush = borderBrush, shape = shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(iconWellBg),
             contentAlignment = Alignment.Center
         ) {
@@ -1057,7 +1103,7 @@ private fun DeckToolKeycap(
                 imageVector = icon,
                 contentDescription = label,
                 tint = iconTint,
-                modifier = Modifier.size(19.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
 
@@ -1336,15 +1382,15 @@ private fun SpaceArrowButton(
     }
 }
 
-/**
- * True Dual Clipboard Bridge showing live actual text contents of BOTH Mac and Android clipboards
- * with 1-tap Copy (Mac -> Android), Open URL, Send (Android -> Mac), and Paste (Cmd+V on Mac).
- */
+private data class AndroidClipboardBridgeState(
+    val text: String,
+    val refresh: () -> String,
+    val writeText: (String) -> Unit,
+    val notifyEmpty: () -> Unit
+)
+
 @Composable
-private fun DualClipboardModule(
-    macClipboard: String,
-    onSystemControl: (String, Double?, String?) -> Unit
-) {
+private fun rememberAndroidClipboardBridge(): AndroidClipboardBridgeState {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboardManager = remember(context) {
@@ -1384,157 +1430,327 @@ private fun DualClipboardModule(
         }
     }
 
+    return AndroidClipboardBridgeState(
+        text = androidClipboard,
+        refresh = { readPhoneClipboard().also { androidClipboard = it } },
+        writeText = { text ->
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("Mac Clipboard", text))
+            androidClipboard = text
+            Toast.makeText(context, "Copied Mac → Android", Toast.LENGTH_SHORT).show()
+        },
+        notifyEmpty = {
+            Toast.makeText(context, "Android clipboard is empty", Toast.LENGTH_SHORT).show()
+        }
+    )
+}
+
+/**
+ * Permanently pinned bottom Dual Clipboard dock so both Mac and Android clipboards
+ * are always visible and 1-tap usable without scrolling; tapping opens the full sheet.
+ */
+@Composable
+private fun PinnedClipboardDock(
+    macClipboard: String,
+    androidClipboard: String,
+    onCopyMacToPhone: () -> Unit,
+    onSendPhoneToMac: () -> Unit,
+    onExpand: () -> Unit
+) {
     val macText = macClipboard.trim()
-    val macIsUrl = macText.startsWith("http://", ignoreCase = true) || macText.startsWith("https://", ignoreCase = true)
+    val phoneText = androidClipboard.trim()
     val shape = RoundedCornerShape(14.dp)
 
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
+            .background(DeckColors.Surface)
+            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .clickable(onClick = onExpand)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // MAC Clipboard Slot
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ClipboardPreviewLine(
+                tag = "MAC",
+                text = macText.ifEmpty { "Empty" },
+                isEmpty = macText.isEmpty(),
+                dotColor = if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted
+            )
+            ClipboardPreviewLine(
+                tag = "PHONE",
+                text = phoneText.ifEmpty { "Empty" },
+                isEmpty = phoneText.isEmpty(),
+                dotColor = if (phoneText.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PinnedClipboardIconButton(
+                icon = Icons.Rounded.ContentCopy,
+                contentDescription = "Copy Mac clipboard to Android",
+                enabled = macText.isNotEmpty(),
+                onClick = onCopyMacToPhone
+            )
+            PinnedClipboardIconButton(
+                icon = Icons.AutoMirrored.Rounded.Send,
+                contentDescription = "Send Android clipboard to Mac",
+                enabled = phoneText.isNotEmpty(),
+                onClick = onSendPhoneToMac
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClipboardPreviewLine(
+    tag: String,
+    text: String,
+    isEmpty: Boolean,
+    dotColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = tag,
+            color = DeckColors.InkMuted,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 9.sp,
+                letterSpacing = 0.4.sp
+            ),
+            modifier = Modifier.width(34.dp)
+        )
+        Text(
+            text = text,
+            color = if (isEmpty) DeckColors.InkMuted else DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Mono,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun PinnedClipboardIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) DeckColors.InkPrimary else DeckColors.InkMuted,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+/**
+ * Full OLED two-way Mac & Android clipboard bridge sheet opened from the pinned bottom dock.
+ */
+@Composable
+private fun DualClipboardSheetDialog(
+    macClipboard: String,
+    androidClipboard: String,
+    onRefreshAndroid: () -> Unit,
+    onCopyMacToPhone: (String) -> Unit,
+    onSendPhoneToMac: () -> Unit,
+    onPastePhoneToMac: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val macText = macClipboard.trim()
+    val phoneText = androidClipboard.trim()
+    val macIsUrl = macText.startsWith("http://", ignoreCase = true) || macText.startsWith("https://", ignoreCase = true)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val sheetShape = RoundedCornerShape(20.dp)
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .fillMaxWidth(0.94f)
+                .clip(sheetShape)
+                .background(DeckColors.Canvas)
+                .border(1.dp, DeckColors.HairlineStrong, sheetShape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Clipboard",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.sp
                     )
                     Text(
-                        text = "MAC CLIPBOARD",
+                        text = "Two-way Mac & Android bridge",
                         color = DeckColors.InkMuted,
-                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.6.sp)
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 12.sp
                     )
                 }
-                Text(
-                    text = macText.ifEmpty { "Empty" },
-                    color = if (macText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MediaSheetIconButton(
+                        icon = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh Android clipboard",
+                        onClick = onRefreshAndroid
+                    )
+                    MediaSheetIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Close clipboard",
+                        onClick = onDismiss
+                    )
+                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (macIsUrl) {
-                    ClipboardActionChip(
-                        icon = Icons.Rounded.OpenInBrowser,
-                        label = "Open",
-                        accent = true
-                    ) {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(macText))
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
+            val panelShape = RoundedCornerShape(14.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(panelShape)
+                    .background(DeckColors.SurfaceRecessed)
+                    .border(1.dp, DeckColors.Hairline, panelShape)
+            ) {
+                ClipboardSheetSlot(
+                    label = "Mac clipboard",
+                    dotColor = if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted,
+                    content = macText.ifEmpty { "Empty" },
+                    isEmpty = macText.isEmpty()
+                ) {
+                    if (macIsUrl) {
+                        ClipboardActionChip(
+                            icon = Icons.Rounded.OpenInBrowser,
+                            label = "Open link",
+                            accent = true
+                        ) {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(macText))
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }
                         }
                     }
-                }
-                ClipboardActionChip(
-                    icon = Icons.Rounded.ContentCopy,
-                    label = "Copy",
-                    accent = false
-                ) {
-                    if (macText.isNotEmpty()) {
-                        clipboardManager?.setPrimaryClip(ClipData.newPlainText("Mac Clipboard", macText))
-                        androidClipboard = macText
-                        Toast.makeText(context, "Copied Mac → Android", Toast.LENGTH_SHORT).show()
+                    ClipboardActionChip(
+                        icon = Icons.Rounded.ContentCopy,
+                        label = "Copy to phone",
+                        accent = false
+                    ) {
+                        if (macText.isNotEmpty()) onCopyMacToPhone(macText)
                     }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(DeckColors.Hairline)
+                )
+
+                ClipboardSheetSlot(
+                    label = "Android clipboard",
+                    dotColor = if (phoneText.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted,
+                    content = phoneText.ifEmpty { "Empty" },
+                    isEmpty = phoneText.isEmpty()
+                ) {
+                    ClipboardActionChip(
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        label = "Send to Mac",
+                        accent = false,
+                        onClick = onSendPhoneToMac
+                    )
+                    ClipboardActionChip(
+                        icon = Icons.Rounded.ContentPasteGo,
+                        label = "Paste on Mac",
+                        accent = true,
+                        onClick = onPastePhoneToMac
+                    )
                 }
             }
         }
+    }
+}
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(DeckColors.Hairline)
+@Composable
+private fun ClipboardSheetSlot(
+    label: String,
+    dotColor: Color,
+    content: String,
+    isEmpty: Boolean,
+    actions: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = label,
+                color = DeckColors.InkSecondary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp
+            )
+        }
+
+        Text(
+            text = content,
+            color = if (isEmpty) DeckColors.InkMuted else DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Mono,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis
         )
 
-        // ANDROID Clipboard Slot
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { androidClipboard = readPhoneClipboard() }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (androidClipboard.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted)
-                    )
-                    Text(
-                        text = "ANDROID CLIPBOARD",
-                        color = DeckColors.InkMuted,
-                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.6.sp)
-                    )
-                }
-                Text(
-                    text = androidClipboard.ifEmpty { "Empty (tap to refresh)" },
-                    color = if (androidClipboard.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ClipboardActionChip(
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    label = "Send",
-                    accent = false
-                ) {
-                    val fresh = readPhoneClipboard().also { androidClipboard = it }
-                    if (fresh.isNotEmpty()) {
-                        onSystemControl("set_clipboard", null, fresh)
-                    } else {
-                        Toast.makeText(context, "Android clipboard is empty", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                ClipboardActionChip(
-                    icon = Icons.Rounded.ContentPasteGo,
-                    label = "Paste",
-                    accent = false
-                ) {
-                    val fresh = readPhoneClipboard().also { androidClipboard = it }
-                    if (fresh.isNotEmpty()) {
-                        onSystemControl("paste_clipboard", null, fresh)
-                    } else {
-                        Toast.makeText(context, "Android clipboard is empty", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            actions()
         }
     }
 }
@@ -1554,8 +1770,8 @@ private fun ClipboardActionChip(
             .background(if (accent) DeckColors.SurfaceInverted else DeckColors.Surface)
             .border(1.dp, if (accent) DeckColors.SurfaceInverted else DeckColors.HairlineStrong, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -1569,7 +1785,7 @@ private fun ClipboardActionChip(
             color = if (accent) DeckColors.Canvas else DeckColors.InkPrimary,
             fontFamily = DeckFonts.Interface,
             fontWeight = FontWeight.Medium,
-            fontSize = 11.sp
+            fontSize = 11.5.sp
         )
     }
 }
