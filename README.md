@@ -172,6 +172,10 @@ export PHONEDECK_NOTARY_PROFILE="your-notarytool-profile"
 ./scripts/release.sh 1.2.0 "Signed & notarized release"
 ```
 
+### Android Release Signing & iOS Client
+- **Android APK signing (`v1.1.1+`):** Signed with a dedicated 4096-bit RSA release keystore (`CN=PhoneDeck, OU=Release, O=PhoneDeck, C=IN`, SHA-256 `B6:E2:16:87:1D:35:F3:29:2D:2E:92:91:D8:84:F0:D3:D7:32:B0:E7:87:E8:1E:6C:BD:66:3C:B8:83:46:F4:22`). Release builds refuse to fall back to `CN=Android Debug`. *(Upgrading from `v1.1.0` debug-signed APK requires a one-time uninstall before installing `v1.1.1`; all future updates upgrade in-place.)*
+- **iOS client (beta):** A native Swift 6 + SwiftUI iOS client (`ios-app/`, zero third-party deps, TLS 1.3 + mutual auth + 120Hz `AVSampleBufferDisplayLayer`) is actively developed on branch [`feat/ios-app`](https://github.com/akshat2474/PhoneDeck/tree/feat/ios-app) — see `ios-app/HANDOFF.md` to build in Xcode.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE) for details.

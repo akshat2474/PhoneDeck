@@ -27,6 +27,8 @@ android-app/.cxx/
 *.aab
 *.jks
 *.keystore
+keystore.properties
+android-release.properties
 
 # Python / Tooling
 __pycache__/
@@ -40,3 +42,5 @@ auth.json
 *.log
 .vercel/
 assets/PhoneDeck-Demo.mp4
+.vercel
+.env*

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -18,13 +20,33 @@ android {
     }
 
     signingConfigs {
+        val releaseProps = Properties()
+        val homePropsFile = file("${System.getProperty("user.home")}/.config/phonedeck/android-release.properties")
+        val localPropsFile = rootProject.file("keystore.properties")
+        when {
+            homePropsFile.exists() -> homePropsFile.inputStream().use { releaseProps.load(it) }
+            localPropsFile.exists() -> localPropsFile.inputStream().use { releaseProps.load(it) }
+        }
+
         val keystorePath = System.getenv("PHONEDECK_KEYSTORE_PATH")
-        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            ?.takeIf { it.isNotBlank() }
+            ?: releaseProps.getProperty("storeFile")
+        val ksStorePass = System.getenv("PHONEDECK_KEYSTORE_PASSWORD")
+            ?.takeIf { it.isNotBlank() }
+            ?: releaseProps.getProperty("storePassword")
+        val ksAlias = System.getenv("PHONEDECK_KEY_ALIAS")
+            ?.takeIf { it.isNotBlank() }
+            ?: releaseProps.getProperty("keyAlias")
+        val ksKeyPass = System.getenv("PHONEDECK_KEY_PASSWORD")
+            ?.takeIf { it.isNotBlank() }
+            ?: releaseProps.getProperty("keyPassword")
+
+        if (!keystorePath.isNullOrBlank() && file(keystorePath).exists() && !ksStorePass.isNullOrBlank() && !ksAlias.isNullOrBlank()) {
             create("release") {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("PHONEDECK_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("PHONEDECK_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("PHONEDECK_KEY_PASSWORD") ?: ""
+                storePassword = ksStorePass
+                keyAlias = ksAlias
+                keyPassword = ksKeyPass ?: ksStorePass
             }
         }
     }
@@ -33,7 +55,19 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            val allowDebugFallback = (findProperty("allowDebugReleaseSigning") as? String)?.toBoolean() == true
+            val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            } else if (allowDebugFallback) {
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (isReleaseTask) {
+                throw GradleException(
+                    "Release signing keystore not configured. Set PHONEDECK_KEYSTORE_PATH/PASSWORD/ALIAS/PASSWORD " +
+                        "or create ~/.config/phonedeck/android-release.properties (refusing to fall back to Android Debug key)."
+                )
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

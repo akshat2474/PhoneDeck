@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PhoneDeck | 120Hz Mac remote screen and hardware console for Android</title>
-  <meta name="description" content="Turn your Android phone into a 120Hz Mac remote screen, OLED hardware control console, two way clipboard bridge, and SHA256 verified file hub over local USB or WiFi.">
+  <meta name="description" content="Turn your Android phone into a TLS 1.3 encrypted 120Hz Mac remote screen, OLED hardware control console, opt-in clipboard bridge, and SHA256 verified file hub over local USB or WiFi.">
   <meta name="theme-color" content="#000000">
   <meta property="og:type" content="website">
   <meta property="og:title" content="PhoneDeck | 120Hz Mac remote screen and hardware console for Android">
-  <meta property="og:description" content="Native Swift 6 macOS daemon and 120Hz Jetpack Compose Android console. Zero cloud servers, open source, free to download.">
+  <meta property="og:description" content="Native Swift 6 macOS daemon and 120Hz Jetpack Compose Android console. Mandatory TLS 1.3 encryption with certificate pinning, zero cloud servers, MIT open source.">
   <meta property="og:image" content="/assets/og-image.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PhoneDeck for macOS and Android">
@@ -663,17 +663,17 @@
             <span data-rel="kicker">VERSION 1.1.0 · MACOS 15 AND ANDROID 10</span>
           </div>
           <h1>Control your Mac<br>from your Android<br>at 120Hz.</h1>
-          <p class="hero-sub">Turn your Android phone into a low latency Mac remote screen, tactile hardware console, live clipboard bridge, and two way file hub over USB or local WiFi.</p>
+          <p class="hero-sub">Turn your Android phone into a TLS 1.3 encrypted, low latency Mac remote screen, tactile hardware console, clipboard bridge, and sandboxed two way file hub over USB or local WiFi.</p>
           <div class="hero-actions">
             <a class="btn-primary" href="#download">
               <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M128 32v120m0 0-48-48m48 48 48-48M40 168v32a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-32"/></svg>
               <span data-rel="cta-long">Download PhoneDeck v1.1.0</span>
             </a>
             <div class="proof-strip mono">
-              <span>Swift 6 + Jetpack Compose</span>
+              <span>TLS 1.3 encrypted + cert pinned</span>
+              <span>Mutual HMAC-SHA256 auth</span>
               <span>Up to 48 Mbps H.264</span>
-              <span>Zero cloud servers</span>
-              <span>Open source</span>
+              <span>Zero cloud servers · MIT</span>
             </div>
           </div>
         </div>
@@ -749,7 +749,7 @@
 
               <div class="mac-log mono">
                 <span class="mac-log-msg" id="sim-log">Ready · Tap any control on the right console</span>
-                <span class="mac-log-tag">LOCAL WS</span>
+                <span class="mac-log-tag">TLS 1.3 WSS</span>
               </div>
             </div>
           </div>
@@ -870,12 +870,12 @@
             <div class="icon-box" aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><path d="M176 48h32v32m0-32L136 120M80 208H48v-32m0 32 72-72"/></svg>
             </div>
-            <h3>Dual clipboard and binary file hub</h3>
-            <p>Copy on Mac and paste directly into the active Mac app from your phone, or browse your entire Mac Home directory tree and transfer SHA256 verified binary files into any Android folder.</p>
+            <h3>Encrypted clipboard and sandboxed file hub</h3>
+            <p>Send text or files over TLS 1.3 encrypted WebSockets with SHA256 verification. Live clipboard sync is opt-in with concealed password filtering, and file access blocks dotfiles, SSH keys, and ~/Library.</p>
             <div class="spec-row mono">
+              <span class="spec-pill">TLS 1.3 + Cert Pin</span>
               <span class="spec-pill">SHA256 verified</span>
-              <span class="spec-pill">Directory browser</span>
-              <span class="spec-pill">SAF folders</span>
+              <span class="spec-pill">Sandboxed paths</span>
             </div>
           </article>
         </div>
@@ -898,8 +898,8 @@
           </div>
           <div class="step-card">
             <span class="step-num mono">02</span>
-            <h3>Pair with a 6 digit PIN or QR</h3>
-            <p>Scan the Menu Bar QR code or tap your discovered Mac card. Tokens are stored inside hardware backed Android Keystore with zero cloud sync.</p>
+            <h3>Pair with TLS 1.3 cert pinning</h3>
+            <p>Scan the Menu Bar QR code to pin your Mac's TLS 1.3 leaf certificate fingerprint and store a per-device 256-bit secret in Android Keystore for mutual HMAC-SHA256 auth.</p>
           </div>
           <div class="step-card">
             <span class="step-num mono">03</span>
@@ -993,8 +993,8 @@
 
         <div class="faq-list">
           <details>
-            <summary>Does PhoneDeck send my screen or files through any cloud server?</summary>
-            <div class="faq-body">No. Every WebSocket message, H.264 video frame, clipboard payload, and binary file chunk travels strictly over local USB loopback (127.0.0.1) or your local WiFi network. Zero external servers are contacted.</div>
+            <summary>Does PhoneDeck encrypt traffic or use any cloud server?</summary>
+            <div class="faq-body">Every WebSocket message, H.264 video frame, clipboard payload, and binary file chunk is encrypted end-to-end with mandatory TLS 1.3 (wss://) and leaf-certificate SHA256 pinning—cleartext traffic is disabled on both Mac and phone. All traffic stays strictly on local USB loopback (127.0.0.1) or your local WiFi network with zero cloud servers.</div>
           </details>
           <details>
             <summary>Why does macOS ask for Accessibility and Screen Recording permissions?</summary>
@@ -1017,8 +1017,12 @@
             <div class="faq-body">Yes. Edit ~/.config/phonedeck/profiles.json with any editor. PhoneDeck watches the file atomically and hot reloads updated profiles straight onto your phone without restarting either app.</div>
           </details>
           <details>
-            <summary>How secure is pairing between my phone and Mac?</summary>
-            <div class="faq-body">Initial pairing requires a rotating 6 digit PIN with brute force lockout. Once paired, HMAC SHA256 session tokens are stored inside hardware backed Android Keystore and excluded from cloud backups. You can revoke any device from the Mac Menu Bar in one click.</div>
+            <summary>How secure is pairing, clipboard sync, and file transfer?</summary>
+            <div class="faq-body">Connections require TLS 1.3 encryption with QR-pinned leaf certificate SHA256 verification (blocking LAN MITM attacks) plus mutual HMAC-SHA256 challenge-response authentication with fresh nonces and per-device 256-bit rotating secrets (30-day rolling TTL, stored in hardware-backed Android Keystore). Live clipboard sync and remote shell commands are opt-in, password-manager pasteboard items are filtered, and file transfers strictly block dotfiles (~/.ssh, ~/.aws) and ~/Library.</div>
+          </details>
+          <details>
+            <summary>Is there an iOS version of PhoneDeck?</summary>
+            <div class="faq-body">A native Swift 6 and SwiftUI iOS client (with TLS 1.3 pinning, mutual auth, Keychain storage, and 120Hz AVSampleBufferDisplayLayer streaming) is available in beta on the feat/ios-app branch on GitHub for building in Xcode.</div>
           </details>
         </div>
       </div>

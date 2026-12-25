@@ -98,7 +98,12 @@ cp "$BUILT_APK" "$APK_PATH"
 APKSIGNER="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
 if [ -n "$APKSIGNER" ]; then
   echo "==> 5. Verifying APK signature via apksigner..."
-  "$APKSIGNER" verify --print-certs "$APK_PATH"
+  CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+  echo "$CERT_INFO"
+  if echo "$CERT_INFO" | grep -qi "Android Debug"; then
+    echo "ERROR: Refusing to package release APK signed with CN=Android Debug!" >&2
+    exit 1
+  fi
 fi
 
 echo "==> 6. Writing SHA256SUMS.txt..."
