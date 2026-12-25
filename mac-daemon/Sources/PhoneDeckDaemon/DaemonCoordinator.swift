@@ -30,6 +30,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var serverError: String?
     public private(set) var updateState: UpdateState = .idle
     public private(set) var autoInstallUpdates: Bool = UserDefaults.standard.object(forKey: "phonedeck.autoInstallUpdates") as? Bool ?? true
+    public let signingInfo: CodeSignatureInfo = CodeSignatureInspector.inspect(at: Bundle.main.bundleURL)
 
     public let hardware: HostHardwareInfo
     private let updateChecker = UpdateChecker()
@@ -369,13 +370,19 @@ public final class DaemonCoordinator: DeckServerDelegate {
         }
         let checker = updateChecker
         let current = UpdateChecker.currentAppVersion()
+        let isAdHocOrUnsigned = !signingInfo.mode.supportsSilentAutoUpdate
         Task { [weak self] in
             guard let self else { return }
             do {
                 if let release = try await checker.checkLatest(currentVersion: current) {
-                    self.updateState = .available(release)
-                    if !manual && self.autoInstallUpdates && self.connectedClients.isEmpty && Bundle.main.bundleURL.pathExtension == "app" {
-                        self.installAvailableUpdate()
+                    self.updateState = .available(release, willResetPermissions: isAdHocOrUnsigned)
+                    let canSilentInstall = !manual
+                        && self.autoInstallUpdates
+                        && !isAdHocOrUnsigned
+                        && self.connectedClients.isEmpty
+                        && Bundle.main.bundleURL.pathExtension == "app"
+                    if canSilentInstall {
+                        self.installAvailableUpdate(silent: true)
                     }
                 } else if manual {
                     self.updateState = .upToDate(current: current.description)
@@ -388,8 +395,8 @@ public final class DaemonCoordinator: DeckServerDelegate {
         }
     }
 
-    public func installAvailableUpdate() {
-        guard case .available(let release) = updateState else { return }
+    public func installAvailableUpdate(silent: Bool = false) {
+        guard case .available(let release, _) = updateState else { return }
         let checker = updateChecker
         let versionLabel = release.version.description
         updateState = .downloading(version: versionLabel, progress: 0.0)
@@ -406,9 +413,13 @@ public final class DaemonCoordinator: DeckServerDelegate {
                 try checker.stageAndSpawnInstaller(
                     dmgURL: dmgURL,
                     targetAppBundle: Bundle.main.bundleURL,
-                    currentPid: getpid()
+                    currentPid: getpid(),
+                    allowPermissionReset: !silent
                 )
                 self.quitDaemon()
+            } catch UpdateCheckerError.permissionResetConfirmationRequired {
+                // Incoming DMG changes code-signature DR: abort silent install and ask user explicitly.
+                self.updateState = .available(release, willResetPermissions: true)
             } catch {
                 self.updateState = .failed(error.localizedDescription)
             }

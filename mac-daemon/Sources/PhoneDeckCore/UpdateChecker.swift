@@ -72,7 +72,7 @@ public enum UpdateState: Sendable, Equatable {
     case idle
     case checking
     case upToDate(current: String)
-    case available(ReleaseUpdate)
+    case available(ReleaseUpdate, willResetPermissions: Bool = false)
     case downloading(version: String, progress: Double)
     case installing(version: String)
     case failed(String)
@@ -86,6 +86,7 @@ public enum UpdateCheckerError: Error, LocalizedError, Sendable {
     case mountFailed(String)
     case missingAppInDmg
     case codeSignatureInvalid
+    case permissionResetConfirmationRequired
     case notInstalledAsAppBundle
 
     public var errorDescription: String? {
@@ -97,6 +98,7 @@ public enum UpdateCheckerError: Error, LocalizedError, Sendable {
         case .mountFailed(let msg): return "Failed to mount DMG: \(msg)"
         case .missingAppInDmg: return "PhoneDeck.app not found in DMG"
         case .codeSignatureInvalid: return "Downloaded app signature invalid"
+        case .permissionResetConfirmationRequired: return "Update changes code signature — manual confirmation required to re-grant macOS permissions"
         case .notInstalledAsAppBundle: return "Run PhoneDeck.app from /Applications to self-update"
         }
     }
@@ -300,9 +302,15 @@ public struct UpdateChecker: Sendable {
         onProgress(1.0)
     }
 
-    /// Mounts the verified DMG, validates the signed app bundle inside, and spawns a detached updater
-    /// that waits for this PID to exit before atomically replacing `targetAppBundle` and relaunching.
-    public func stageAndSpawnInstaller(dmgURL: URL, targetAppBundle: URL, currentPid: Int32) throws {
+    /// Mounts the verified DMG, validates the signed app bundle inside, checks Designated Requirement
+    /// continuity for macOS TCC permissions, and spawns a detached updater that waits for this PID
+    /// to exit before atomically replacing `targetAppBundle` and relaunching.
+    public func stageAndSpawnInstaller(
+        dmgURL: URL,
+        targetAppBundle: URL,
+        currentPid: Int32,
+        allowPermissionReset: Bool = true
+    ) throws {
         guard targetAppBundle.pathExtension == "app" else {
             throw UpdateCheckerError.notInstalledAsAppBundle
         }
@@ -330,11 +338,26 @@ public struct UpdateChecker: Sendable {
             throw UpdateCheckerError.codeSignatureInvalid
         }
 
+        let preservesPermissions = CodeSignatureInspector.willPreservePermissions(
+            currentAppURL: targetAppBundle,
+            incomingAppURL: mountedApp
+        )
+        if !preservesPermissions && !allowPermissionReset {
+            _ = runCommand("/usr/bin/hdiutil", ["detach", mountPoint.path, "-quiet"])
+            try? FileManager.default.removeItem(at: mountPoint)
+            throw UpdateCheckerError.permissionResetConfirmationRequired
+        }
+
+        let bundleId = Bundle(url: targetAppBundle)?.bundleIdentifier ?? "com.phonedeck.daemon"
+        let resetTccFlag = preservesPermissions ? "0" : "1"
+
         let script = """
         MOUNT="$1"
         TARGET="$2"
         PID="$3"
         DMG="$4"
+        RESET_TCC="$5"
+        BUNDLE_ID="$6"
         i=0
         while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 40 ]; do
             sleep 0.1
@@ -347,6 +370,10 @@ public struct UpdateChecker: Sendable {
             rm -rf "$TARGET"
             mv "$TMP_STAGE" "$TARGET"
             /usr/bin/xattr -cr "$TARGET" 2>/dev/null || true
+            if [ "$RESET_TCC" = "1" ]; then
+                /usr/bin/tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+                /usr/bin/tccutil reset ScreenCapture "$BUNDLE_ID" >/dev/null 2>&1 || true
+            fi
         fi
         /usr/bin/hdiutil detach "$MOUNT" -quiet 2>/dev/null || true
         rmdir "$MOUNT" 2>/dev/null || true
@@ -355,7 +382,11 @@ public struct UpdateChecker: Sendable {
         """
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", script, "--", mountPoint.path, targetAppBundle.path, String(currentPid), dmgURL.path]
+        proc.arguments = [
+            "-c", script, "--",
+            mountPoint.path, targetAppBundle.path, String(currentPid), dmgURL.path,
+            resetTccFlag, bundleId
+        ]
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

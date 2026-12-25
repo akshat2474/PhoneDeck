@@ -62,4 +62,60 @@ final class UpdateCheckerTests: XCTestCase {
         let badSums = String(repeating: "0", count: 64) + "  PhoneDeck-1.2.0-macOS-arm64.dmg\n"
         XCTAssertThrowsError(try UpdateChecker.verifyFileDigest(fileURL: tmp, fileName: "PhoneDeck-1.2.0-macOS-arm64.dmg", checksumsText: badSums))
     }
+
+    func testCodeSignatureClassificationModes() {
+        XCTAssertEqual(
+            CodeSignatureInspector.classify(designatedRequirement: #"cdhash H"a617b022f9e1d47aa1b3dc2c29196ddd9ebb288b""#),
+            .adHoc
+        )
+        XCTAssertFalse(CodeSigningMode.adHoc.supportsSilentAutoUpdate)
+
+        XCTAssertEqual(
+            CodeSignatureInspector.classify(designatedRequirement: #"identifier "com.phonedeck.daemon" and certificate leaf = H"ae5ec51bd74f3b1e5af38d660196264a0ca2c410""#),
+            .stableCertificate
+        )
+        XCTAssertTrue(CodeSigningMode.stableCertificate.supportsSilentAutoUpdate)
+
+        XCTAssertEqual(
+            CodeSignatureInspector.classify(designatedRequirement: #"identifier "com.phonedeck.daemon" and anchor apple generic and certificate leaf[subject.OU] = "ABC1234567""#),
+            .developerID
+        )
+        XCTAssertTrue(CodeSigningMode.developerID.supportsSilentAutoUpdate)
+
+        XCTAssertEqual(CodeSignatureInspector.classify(designatedRequirement: nil), .unsigned)
+        XCTAssertFalse(CodeSigningMode.unsigned.supportsSilentAutoUpdate)
+    }
+
+    func testAdHocUpdateNeverReportsPermissionsPreserved() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pd-sig-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bin1 = dir.appendingPathComponent("v1")
+        let bin2 = dir.appendingPathComponent("v2")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: bin1)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/false"), to: bin2)
+
+        XCTAssertEqual(runTool("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "com.phonedeck.test", bin1.path]), 0)
+        XCTAssertEqual(runTool("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", "com.phonedeck.test", bin2.path]), 0)
+
+        XCTAssertEqual(CodeSignatureInspector.inspect(at: bin1).mode, .adHoc)
+        XCTAssertFalse(CodeSignatureInspector.willPreservePermissions(currentAppURL: bin1, incomingAppURL: bin2))
+    }
+
+    private func runTool(_ path: String, _ args: [String]) -> Int32 {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: path)
+        proc.arguments = args
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus
+        } catch {
+            return -1
+        }
+    }
 }

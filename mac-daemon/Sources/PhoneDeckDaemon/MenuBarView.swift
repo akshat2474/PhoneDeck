@@ -11,6 +11,7 @@ private enum MenuPalette {
     static let inkMuted = Color(red: 0.365, green: 0.365, blue: 0.400)
     static let signalRed = Color(red: 0.843, green: 0.098, blue: 0.129)
     static let positive = Color(red: 0.176, green: 0.831, blue: 0.514)
+    static let warning = Color(red: 0.898, green: 0.627, blue: 0.141)
 }
 
 struct MenuBarView: View {
@@ -367,7 +368,7 @@ struct MenuBarView: View {
             .background(MenuPalette.surface)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(MenuPalette.hairline, lineWidth: 1))
-        case .available(let release):
+        case .available(let release, let willResetPermissions):
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Circle().fill(MenuPalette.signalRed).frame(width: 6, height: 6)
@@ -376,8 +377,16 @@ struct MenuBarView: View {
                         .foregroundStyle(MenuPalette.inkPrimary)
                     Spacer()
                 }
+                if willResetPermissions {
+                    Text("Ad-hoc / changed signature: macOS will clear stale entries so you can re-enable Accessibility & Screen Recording once after restart.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(MenuPalette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
-                    Button("Install & Restart") { coordinator.installAvailableUpdate() }
+                    Button(willResetPermissions ? "Update & Re-grant" : "Install & Restart") {
+                        coordinator.installAvailableUpdate()
+                    }
                         .buttonStyle(.plain)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(MenuPalette.canvas)

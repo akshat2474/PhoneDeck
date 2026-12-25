@@ -67,7 +67,10 @@ xattr -cr "$STAGE_BUNDLE"
 
 SIGN_IDENTITY="${PHONEDECK_CODESIGN_IDENTITY:-}"
 if [ -z "$SIGN_IDENTITY" ]; then
-  if security find-identity -p codesigning 2>/dev/null | grep -q '"PhoneDeck Local Dev"'; then
+  DEV_ID_CERT="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1 || true)"
+  if [ -n "$DEV_ID_CERT" ]; then
+    SIGN_IDENTITY="$DEV_ID_CERT"
+  elif security find-identity -p codesigning 2>/dev/null | grep -q '"PhoneDeck Local Dev"'; then
     SIGN_IDENTITY="PhoneDeck Local Dev"
   else
     DEV_CERT="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -77,13 +80,16 @@ fi
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
   codesign --force --deep --sign - --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
-  SIGN_NOTE="ad-hoc signed"
+  SIGN_NOTE="ad-hoc signed (WARNING: cdhash-keyed DR resets TCC permissions on update)"
   # Ad-hoc CDHash changes on every build; purge stale TCC entries so ghost toggles never linger.
   tccutil reset Accessibility com.phonedeck.daemon >/dev/null 2>&1 || true
   tccutil reset ScreenCapture com.phonedeck.daemon >/dev/null 2>&1 || true
+elif [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
+  SIGN_NOTE="Developer ID signed with Hardened Runtime ('$SIGN_IDENTITY')"
 else
   codesign --force --deep --sign "$SIGN_IDENTITY" --identifier com.phonedeck.daemon "$STAGE_BUNDLE"
-  SIGN_NOTE="signed with '$SIGN_IDENTITY'"
+  SIGN_NOTE="signed with persistent certificate ('$SIGN_IDENTITY')"
 fi
 
 rm -rf "$APP_BUNDLE"
@@ -91,4 +97,6 @@ mkdir -p "$(dirname "$APP_BUNDLE")"
 ditto "$STAGE_BUNDLE" "$APP_BUNDLE"
 xattr -cr "$APP_BUNDLE" 2>/dev/null || true
 codesign --verify --deep --strict "$APP_BUNDLE"
+DR_LINE="$(codesign -d -r - "$APP_BUNDLE" 2>&1 | sed -n 's/^designated => //p')"
 echo "Built, verified, and $SIGN_NOTE: $APP_BUNDLE"
+echo "Designated Requirement: ${DR_LINE:-<none>}"

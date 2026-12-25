@@ -153,3 +153,25 @@ python3 scripts/benchmark-daemon.py
 
 ### 5. Customize App Profiles
 Edit `~/.config/phonedeck/profiles.json` — changes hot-reload live onto your phone (including atomic editor saves) without restarting either app.
+
+## Code Signing & Permission-Safe Auto-Updates (macOS)
+
+macOS TCC keys **Accessibility** and **Screen Recording** grants to an app's **Designated Requirement (DR)** (`codesign -dv -r - /Applications/PhoneDeck.app`):
+
+- **Ad-hoc signed (`codesign -s -`):** DR is pinned to the binary's exact `cdhash`. Any update changes the hash and invalidates TCC grants.
+- **Persistent certificate / Developer ID:** DR is pinned to the certificate identity (`certificate leaf = H"..."` or `anchor apple generic and certificate leaf[subject.OU] = "<TEAM>"`), so TCC grants survive updates automatically when the new release is signed with the same identity.
+
+PhoneDeck checks `SecStaticCodeCheckValidity` against the running app's Designated Requirement **before** replacing `/Applications/PhoneDeck.app`:
+- If the incoming update satisfies the running app's DR, silent auto-updates preserve Accessibility and Screen Recording untouched.
+- If the running build is ad-hoc or the signing identity changes, PhoneDeck **disables silent auto-install**, warns you in the Menu Bar popover, and clears stale TCC ghost entries (`tccutil reset`) automatically when you confirm the update so you can cleanly re-enable permissions once.
+
+To sign & notarize with an Apple Developer ID:
+```bash
+export PHONEDECK_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+export PHONEDECK_NOTARY_PROFILE="your-notarytool-profile"
+./scripts/release.sh 1.2.0 "Signed & notarized release"
+```
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.

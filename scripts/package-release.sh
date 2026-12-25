@@ -61,10 +61,22 @@ MOUNT_POINT="/tmp/phonedeck-dmg-verify-$VERSION"
 mkdir -p "$MOUNT_POINT"
 hdiutil attach "$DMG_PATH" -mountpoint "$MOUNT_POINT" -nobrowse -readonly -quiet
 codesign --verify --deep --strict "$MOUNT_POINT/PhoneDeck.app"
+DMG_DR="$(codesign -d -r - "$MOUNT_POINT/PhoneDeck.app" 2>&1 | sed -n 's/^designated => //p')"
+echo "    DMG Designated Requirement: ${DMG_DR:-<none>}"
+if [[ "$DMG_DR" == *"cdhash "* ]]; then
+  echo "    WARNING: Packaged app is ad-hoc signed (cdhash DR). Auto-updates will prompt users to re-grant macOS permissions."
+fi
 test -L "$MOUNT_POINT/Applications"
 hdiutil detach "$MOUNT_POINT" -quiet
 rmdir "$MOUNT_POINT"
 rm -rf "$STAGE_DIR"
+
+if [ -n "${PHONEDECK_NOTARY_PROFILE:-}" ] && [[ "$DMG_DR" == *"anchor apple generic"* ]]; then
+  echo "==> 3b. Notarizing & stapling DMG via notarytool profile '$PHONEDECK_NOTARY_PROFILE'..."
+  xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PHONEDECK_NOTARY_PROFILE" --wait
+  xcrun stapler staple "$DMG_PATH"
+  xcrun stapler validate "$DMG_PATH"
+fi
 
 echo "==> 4. Building Android release APK ($APK_NAME)..."
 cd "$ROOT_DIR/android-app"
