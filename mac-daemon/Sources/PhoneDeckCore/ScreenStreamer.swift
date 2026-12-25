@@ -38,6 +38,25 @@ public enum BinaryFrameCodec {
         data.count > 8 && (data[3] & flagKeyframe) != 0
     }
 
+    static func writeHeader(
+        into packet: inout Data,
+        frameType: UInt8,
+        flags: UInt8,
+        width: Int,
+        height: Int
+    ) {
+        packet[0] = magic0
+        packet[1] = magic1
+        packet[2] = frameType
+        packet[3] = flags
+        let w = UInt16(clamping: width)
+        let h = UInt16(clamping: height)
+        packet[4] = UInt8(w >> 8)
+        packet[5] = UInt8(w & 0xFF)
+        packet[6] = UInt8(h >> 8)
+        packet[7] = UInt8(h & 0xFF)
+    }
+
     private static func encodePacket(
         frameType: UInt8,
         flags: UInt8,
@@ -58,6 +77,245 @@ public enum BinaryFrameCodec {
         packet.append(UInt8(h & 0xFF))
         packet.append(payload)
         return packet
+    }
+}
+
+/// Builds a PhoneDeck H.264 WebSocket packet in one pre-sized `Data`:
+/// 8-byte `BinaryFrameCodec` header + Annex-B payload (optional SPS/PPS + start-code NALs).
+enum H264FramedPacketBuilder {
+    private static let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
+    private static let startCodeCount = 4
+
+    static func makePacket(from sampleBuffer: CMSampleBuffer, width: Int, height: Int) -> Data? {
+        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
+        let isKeyframe = isSampleKeyframe(sampleBuffer)
+        let formatDesc = isKeyframe ? CMSampleBufferGetFormatDescription(sampleBuffer) : nil
+        let sps = formatDesc.flatMap { parameterSetBytes($0, index: 0) }
+        let pps = formatDesc.flatMap { parameterSetBytes($0, index: 1) }
+        return withContiguousAVCC(blockBuffer) { avcc in
+            framedPacket(
+                avcc: avcc,
+                sps: sps,
+                pps: pps,
+                width: width,
+                height: height,
+                isKeyframe: isKeyframe
+            )
+        }
+    }
+
+    static func makePacket(
+        avcc: Data,
+        sps: Data?,
+        pps: Data?,
+        width: Int,
+        height: Int,
+        isKeyframe: Bool
+    ) -> Data? {
+        func withOptionalBytes(_ data: Data?, _ body: (UnsafeRawBufferPointer?) -> Data?) -> Data? {
+            guard let data, !data.isEmpty else { return body(nil) }
+            return data.withUnsafeBytes { body($0) }
+        }
+        return avcc.withUnsafeBytes { avccBytes in
+            withOptionalBytes(isKeyframe ? sps : nil) { spsBytes in
+                withOptionalBytes(isKeyframe ? pps : nil) { ppsBytes in
+                    framedPacket(
+                        avcc: avccBytes,
+                        sps: spsBytes,
+                        pps: ppsBytes,
+                        width: width,
+                        height: height,
+                        isKeyframe: isKeyframe
+                    )
+                }
+            }
+        }
+    }
+
+    static func makePacket(
+        blockBuffer: CMBlockBuffer,
+        sps: Data?,
+        pps: Data?,
+        width: Int,
+        height: Int,
+        isKeyframe: Bool
+    ) -> Data? {
+        withContiguousAVCC(blockBuffer) { avcc in
+            func withOptionalBytes(_ data: Data?, _ body: (UnsafeRawBufferPointer?) -> Data?) -> Data? {
+                guard let data, !data.isEmpty else { return body(nil) }
+                return data.withUnsafeBytes { body($0) }
+            }
+            return withOptionalBytes(isKeyframe ? sps : nil) { spsBytes in
+                withOptionalBytes(isKeyframe ? pps : nil) { ppsBytes in
+                    framedPacket(
+                        avcc: avcc,
+                        sps: spsBytes,
+                        pps: ppsBytes,
+                        width: width,
+                        height: height,
+                        isKeyframe: isKeyframe
+                    )
+                }
+            }
+        }
+    }
+
+    static func isSampleKeyframe(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
+              let first = attachments.first else {
+            return true
+        }
+        let notSync = (first[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
+        return !notSync
+    }
+
+    private static func framedPacket(
+        avcc: UnsafeRawBufferPointer,
+        sps: UnsafeRawBufferPointer?,
+        pps: UnsafeRawBufferPointer?,
+        width: Int,
+        height: Int,
+        isKeyframe: Bool
+    ) -> Data? {
+        guard avcc.count > 4, avcc.baseAddress != nil else { return nil }
+
+        var annexBSize = 0
+        if isKeyframe {
+            if let sps, sps.count > 0 { annexBSize += startCodeCount + sps.count }
+            if let pps, pps.count > 0 { annexBSize += startCodeCount + pps.count }
+        }
+        annexBSize += annexBPayloadSize(avcc)
+        guard annexBSize > 0 else { return nil }
+
+        var packet = Data(count: 8 + annexBSize)
+        packet.withUnsafeMutableBytes { dest in
+            guard let destBase = dest.baseAddress else { return }
+            var offset = 8
+            if isKeyframe {
+                if let sps, sps.count > 0, let spsBase = sps.baseAddress {
+                    writeStartCode(destBase, at: offset)
+                    offset += startCodeCount
+                    destBase.advanced(by: offset).copyMemory(from: spsBase, byteCount: sps.count)
+                    offset += sps.count
+                }
+                if let pps, pps.count > 0, let ppsBase = pps.baseAddress {
+                    writeStartCode(destBase, at: offset)
+                    offset += startCodeCount
+                    destBase.advanced(by: offset).copyMemory(from: ppsBase, byteCount: pps.count)
+                    offset += pps.count
+                }
+            }
+            writeAnnexBNALs(from: avcc, into: destBase, at: &offset)
+        }
+        BinaryFrameCodec.writeHeader(
+            into: &packet,
+            frameType: BinaryFrameCodec.frameTypeH264,
+            flags: isKeyframe ? BinaryFrameCodec.flagKeyframe : 0x00,
+            width: width,
+            height: height
+        )
+        return packet
+    }
+
+    private static func annexBPayloadSize(_ avcc: UnsafeRawBufferPointer) -> Int {
+        var size = 0
+        var offset = 0
+        let totalLength = avcc.count
+        while offset + 4 <= totalLength {
+            let nalLength = readBE32(avcc, offset)
+            offset += 4
+            guard nalLength > 0, offset + nalLength <= totalLength else { break }
+            size += startCodeCount + nalLength
+            offset += nalLength
+        }
+        return size
+    }
+
+    private static func writeAnnexBNALs(
+        from avcc: UnsafeRawBufferPointer,
+        into dest: UnsafeMutableRawPointer,
+        at offset: inout Int
+    ) {
+        guard let srcBase = avcc.baseAddress else { return }
+        var srcOffset = 0
+        let totalLength = avcc.count
+        while srcOffset + 4 <= totalLength {
+            let nalLength = readBE32(avcc, srcOffset)
+            srcOffset += 4
+            guard nalLength > 0, srcOffset + nalLength <= totalLength else { break }
+            writeStartCode(dest, at: offset)
+            offset += startCodeCount
+            dest.advanced(by: offset).copyMemory(from: srcBase.advanced(by: srcOffset), byteCount: nalLength)
+            offset += nalLength
+            srcOffset += nalLength
+        }
+    }
+
+    private static func readBE32(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> Int {
+        (Int(bytes[offset]) << 24)
+            | (Int(bytes[offset + 1]) << 16)
+            | (Int(bytes[offset + 2]) << 8)
+            | Int(bytes[offset + 3])
+    }
+
+    private static func writeStartCode(_ dest: UnsafeMutableRawPointer, at offset: Int) {
+        dest.storeBytes(of: startCode[0], toByteOffset: offset, as: UInt8.self)
+        dest.storeBytes(of: startCode[1], toByteOffset: offset + 1, as: UInt8.self)
+        dest.storeBytes(of: startCode[2], toByteOffset: offset + 2, as: UInt8.self)
+        dest.storeBytes(of: startCode[3], toByteOffset: offset + 3, as: UInt8.self)
+    }
+
+    private static func parameterSetBytes(_ formatDesc: CMFormatDescription, index: Int) -> UnsafeRawBufferPointer? {
+        var ptr: UnsafePointer<UInt8>?
+        var size: Int = 0
+        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            formatDesc,
+            parameterSetIndex: index,
+            parameterSetPointerOut: &ptr,
+            parameterSetSizeOut: &size,
+            parameterSetCountOut: nil,
+            nalUnitHeaderLengthOut: nil
+        )
+        guard status == noErr, let ptr, size > 0 else { return nil }
+        return UnsafeRawBufferPointer(start: ptr, count: size)
+    }
+
+    /// Uses the contiguous prefix reported by `CMBlockBufferGetDataPointer`.
+    /// Non-contiguous buffers are copied once into a temporary contiguous `Data`.
+    private static func withContiguousAVCC<T>(
+        _ blockBuffer: CMBlockBuffer,
+        _ body: (UnsafeRawBufferPointer) -> T?
+    ) -> T? {
+        let totalLength = CMBlockBufferGetDataLength(blockBuffer)
+        guard totalLength > 4 else { return nil }
+
+        var lengthAtOffset = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: nil,
+            dataPointerOut: &dataPointer
+        )
+        if status == kCMBlockBufferNoErr, let dataPointer, lengthAtOffset >= totalLength {
+            return body(UnsafeRawBufferPointer(start: dataPointer, count: totalLength))
+        }
+
+        var contiguous = Data(count: totalLength)
+        let copyStatus: OSStatus = contiguous.withUnsafeMutableBytes { dest in
+            guard dest.count >= totalLength, let base = dest.baseAddress else {
+                return OSStatus(kCMBlockBufferBadPointerParameterErr)
+            }
+            return CMBlockBufferCopyDataBytes(
+                blockBuffer,
+                atOffset: 0,
+                dataLength: totalLength,
+                destination: base
+            )
+        }
+        guard copyStatus == kCMBlockBufferNoErr else { return nil }
+        return contiguous.withUnsafeBytes { body($0) }
     }
 }
 
@@ -160,86 +418,14 @@ private final class H264VideoEncoder: @unchecked Sendable {
     }
 
     private func handleEncodedSample(_ sampleBuffer: CMSampleBuffer) {
-        let isKeyframe = Self.isSampleKeyframe(sampleBuffer)
-        guard let annexB = Self.extractAnnexBPayload(from: sampleBuffer, includeParameterSets: isKeyframe) else {
+        guard let packet = H264FramedPacketBuilder.makePacket(
+            from: sampleBuffer,
+            width: width,
+            height: height
+        ) else {
             return
         }
-        let packet = BinaryFrameCodec.encodeH264Frame(
-            width: width,
-            height: height,
-            isKeyframe: isKeyframe,
-            annexBData: annexB
-        )
         onEncodedFrame(packet)
-    }
-
-    private static func isSampleKeyframe(_ sampleBuffer: CMSampleBuffer) -> Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
-              let first = attachments.first else {
-            return true
-        }
-        let notSync = (first[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false
-        return !notSync
-    }
-
-    private static func extractAnnexBPayload(from sampleBuffer: CMSampleBuffer, includeParameterSets: Bool) -> Data? {
-        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
-        let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
-        var output = Data()
-
-        if includeParameterSets, let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) {
-            appendParameterSet(formatDesc, index: 0, startCode: startCode, into: &output)
-            appendParameterSet(formatDesc, index: 1, startCode: startCode, into: &output)
-        }
-
-        var totalLength = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        let status = CMBlockBufferGetDataPointer(
-            blockBuffer,
-            atOffset: 0,
-            lengthAtOffsetOut: nil,
-            totalLengthOut: &totalLength,
-            dataPointerOut: &dataPointer
-        )
-        guard status == kCMBlockBufferNoErr, let base = dataPointer, totalLength > 4 else { return nil }
-
-        var offset = 0
-        while offset + 4 <= totalLength {
-            let b0 = UInt32(UInt8(bitPattern: base[offset]))
-            let b1 = UInt32(UInt8(bitPattern: base[offset + 1]))
-            let b2 = UInt32(UInt8(bitPattern: base[offset + 2]))
-            let b3 = UInt32(UInt8(bitPattern: base[offset + 3]))
-            let nalLength = Int((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
-            offset += 4
-            guard nalLength > 0, offset + nalLength <= totalLength else { break }
-            output.append(contentsOf: startCode)
-            output.append(UnsafeBufferPointer(start: UnsafeRawPointer(base + offset).assumingMemoryBound(to: UInt8.self), count: nalLength))
-            offset += nalLength
-        }
-
-        return output.isEmpty ? nil : output
-    }
-
-    private static func appendParameterSet(
-        _ formatDesc: CMFormatDescription,
-        index: Int,
-        startCode: [UInt8],
-        into output: inout Data
-    ) {
-        var ptr: UnsafePointer<UInt8>?
-        var size: Int = 0
-        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            formatDesc,
-            parameterSetIndex: index,
-            parameterSetPointerOut: &ptr,
-            parameterSetSizeOut: &size,
-            parameterSetCountOut: nil,
-            nalUnitHeaderLengthOut: nil
-        )
-        if status == noErr, let ptr, size > 0 {
-            output.append(contentsOf: startCode)
-            output.append(ptr, count: size)
-        }
     }
 }
 

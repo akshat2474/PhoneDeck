@@ -15,7 +15,12 @@ import com.phonedeck.app.data.transport.ScreenFrameDecoder
 import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.ui.components.ScreenViewportMath
 import java.io.File
+import java.nio.ByteBuffer
+import okio.Buffer
+import okio.ByteString
 import okio.ByteString.Companion.of
+import okio.ByteString.Companion.toByteString
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -157,6 +162,88 @@ class DeckProtocolTest {
 
         val badMagic = of(0x00, 0x44, 0x01, 0x00, 0x05, 0x00, 0x03, 0x40, 0x01)
         assertNull(ScreenFrameDecoder.parseHeader(badMagic))
+    }
+
+    @Test
+    fun copiesH264PayloadWithoutSubstringAndKeepsPacketBytes() {
+        val payload = ByteArray(9000) { (it * 13).toByte() }
+        val packetBytes = ByteArray(8 + payload.size)
+        packetBytes[0] = 0x50
+        packetBytes[1] = 0x44
+        packetBytes[2] = 0x02
+        packetBytes[3] = 0x01
+        packetBytes[4] = 0x06
+        packetBytes[5] = 0x40
+        packetBytes[6] = 0x04
+        packetBytes[7] = 0x10
+        System.arraycopy(payload, 0, packetBytes, 8, payload.size)
+
+        val contiguous = packetBytes.toByteString()
+        val segmented = segmentedCopy(packetBytes)
+        val expected = contiguous.substring(ScreenFrameDecoder.HEADER_SIZE).toByteArray()
+
+        assertArrayEquals(expected, copyPayload(contiguous, ScreenFrameDecoder.HEADER_SIZE))
+        assertArrayEquals(expected, copyPayload(segmented, ScreenFrameDecoder.HEADER_SIZE))
+
+        val heapDest = ByteBuffer.allocate(payload.size)
+        copyPayloadToBuffer(contiguous, ScreenFrameDecoder.HEADER_SIZE, heapDest)
+        assertArrayEquals(expected, heapDest.array())
+
+        val directDest = ByteBuffer.allocateDirect(payload.size)
+        copyPayloadToBuffer(segmented, ScreenFrameDecoder.HEADER_SIZE, directDest)
+        val directOut = ByteArray(payload.size)
+        directDest.flip()
+        directDest.get(directOut)
+        assertArrayEquals(expected, directOut)
+
+        val unit = com.phonedeck.app.data.transport.H264AccessUnit(
+            width = 1600,
+            height = 1040,
+            isKeyframe = true,
+            packet = segmented
+        )
+        assertEquals(payload.size, unit.payloadSize)
+        assertTrue(unit.packet === segmented)
+    }
+
+    private fun copyPayload(packet: ByteString, offset: Int): ByteArray {
+        val length = packet.size - offset
+        val out = ByteArray(length)
+        if (length > 0) {
+            packet.copyInto(offset, out, 0, length)
+        }
+        return out
+    }
+
+    private fun copyPayloadToBuffer(packet: ByteString, offset: Int, dest: ByteBuffer) {
+        val length = packet.size - offset
+        dest.clear()
+        if (dest.hasArray() && !dest.isReadOnly) {
+            packet.copyInto(offset, dest.array(), dest.arrayOffset() + dest.position(), length)
+            dest.position(dest.position() + length)
+            return
+        }
+        if (packet.javaClass == ByteString::class.java) {
+            val view = packet.asByteBuffer()
+            view.position(offset)
+            view.limit(offset + length)
+            dest.put(view)
+            return
+        }
+        val scratch = ByteArray(length)
+        packet.copyInto(offset, scratch, 0, length)
+        dest.put(scratch, 0, length)
+    }
+
+    private fun segmentedCopy(bytes: ByteArray): ByteString {
+        val buffer = Buffer()
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = minOf(4096, bytes.size - offset)
+            buffer.write(bytes, offset, count)
+            offset += count
+        }
+        return buffer.snapshot()
     }
 
     @Test
@@ -321,6 +408,29 @@ class DeckProtocolTest {
         assertEquals(42L, decoded.seq)
         assertTrue(decoded.isFinal)
         assertTrue(payload.contentEquals(decoded.payload))
+
+        val segmented = segmentedCopy(encoded.toByteArray())
+        val decodedSegmented = FileTransferCodec.decode(segmented)
+        assertNotNull(decodedSegmented)
+        assertEquals(tid, decodedSegmented!!.transferId)
+        assertEquals(42L, decodedSegmented.seq)
+        assertTrue(decodedSegmented.isFinal)
+        assertTrue(payload.contentEquals(decodedSegmented.payload))
+
+        val unsignedSeq = 0xFFFF_FFFFL
+        val unsignedPacket = FileTransferCodec.encode(tid, seq = unsignedSeq, isFinal = false, payload = payload)
+        val unsignedDecoded = FileTransferCodec.decode(unsignedPacket)
+        assertNotNull(unsignedDecoded)
+        assertEquals(unsignedSeq, unsignedDecoded!!.seq)
+        assertEquals(false, unsignedDecoded.isFinal)
+
+        val emptyFinal = FileTransferCodec.encode(tid, seq = 7L, isFinal = true, payload = ByteArray(0), length = 0)
+        val emptyDecoded = FileTransferCodec.decode(emptyFinal)
+        assertNotNull(emptyDecoded)
+        assertEquals(7L, emptyDecoded!!.seq)
+        assertTrue(emptyDecoded.isFinal)
+        assertEquals(0, emptyDecoded.payload.size)
+        assertEquals(FileTransferCodec.HEADER_SIZE, emptyFinal.size)
 
         val offerRaw = """{"v":1,"type":"file_offer","payload":{"transferId":"$tid","fileName":"report.pdf","sizeBytes":1048576,"mimeType":"application/pdf","sha256":"abc123","direction":"mac_to_phone"}}"""
         val offerMsg = ProtocolCodec.decode(offerRaw) as? IncomingMessage.FileOffer
