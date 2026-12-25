@@ -105,10 +105,8 @@ case "mac":
     ctx.restoreGState()
 
 case "android_fg":
-    // Android adaptive icon 108dp canvas where the inner 66dp (61%) is guaranteed safe across all masks.
+    // Android adaptive icon 108dp transparent foreground layer (safe zone sits in center 66dp).
     let full = CGRect(x: 0, y: 0, width: w, height: h)
-    ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
-    ctx.fill(full)
     drawScaledMaster(in: full, scale: zoom)
 
 case "android_round":
@@ -207,17 +205,28 @@ def main() -> None:
         subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(OUT, "AppIcon.icns")], check=True)
         render(renderer, MASTER, os.path.join(OUT, "icon-mac-1024.png"), 1024, "mac", 1.06)
 
-        # 2. Android adaptive foreground PNG (full-bleed 108dp canvas; Dual Plane artwork sits inside 63% safe zone)
+        # 2. Android adaptive foreground PNG (transparent RGBA layer over obsidian radial background)
         old_vec_fg = os.path.join(RES, "drawable/ic_launcher_foreground.xml")
         if os.path.exists(old_vec_fg):
             os.remove(old_vec_fg)
-        render(renderer, MASTER, os.path.join(RES, "drawable-nodpi/ic_launcher_foreground.png"), 512, "android_fg", 1.00)
+        android_fg_src = os.path.join(OUT, "android-fg.png")
+        if os.path.exists(android_fg_src):
+            render(renderer, android_fg_src, os.path.join(RES, "drawable-nodpi/ic_launcher_foreground.png"), 512, "android_fg", 1.00)
+        else:
+            render(renderer, MASTER, os.path.join(RES, "drawable-nodpi/ic_launcher_foreground.png"), 512, "android_fg", 0.70)
 
         with open(os.path.join(RES, "drawable/ic_launcher_background.xml"), "w") as f:
             f.write(
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n'
-                '    <solid android:color="#050507" />\n'
+                '    <gradient\n'
+                '        android:type="radial"\n'
+                '        android:centerX="0.5"\n'
+                '        android:centerY="0.18"\n'
+                '        android:gradientRadius="95%"\n'
+                '        android:startColor="#1A1A22"\n'
+                '        android:centerColor="#0B0B0F"\n'
+                '        android:endColor="#040406" />\n'
                 '</shape>\n'
             )
         with open(os.path.join(RES, "drawable/ic_launcher_monochrome.xml"), "w") as f:
