@@ -297,13 +297,28 @@ data class SystemControlPayload(
 )
 
 @Serializable
+data class MediaSourceItem(
+    val id: String,
+    val app: String,
+    val title: String,
+    val subtitle: String? = null,
+    val kind: String = "browser_tab",
+    val isActive: Boolean = false
+)
+
+@Serializable
 data class SystemControlStatePayload(
     val volume: Double = 0.5,
     val muted: Boolean = false,
     val micMuted: Boolean = false,
     val brightness: Double = 0.7,
     val clipboardText: String = "",
-    val clipboardChangeCount: Int = 0
+    val clipboardChangeCount: Int = 0,
+    val mediaTitle: String = "",
+    val mediaArtist: String = "",
+    val mediaSource: String = "",
+    val mediaPlaying: Boolean = false,
+    val mediaSources: List<MediaSourceItem> = emptyList()
 )
 
 @Serializable

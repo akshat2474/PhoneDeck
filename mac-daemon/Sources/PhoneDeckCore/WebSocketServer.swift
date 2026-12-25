@@ -403,6 +403,7 @@ public actor WebSocketServer {
             if let snapshot = await delegate?.currentSnapshot() {
                 send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
             }
+            _ = await MacMediaBridge.shared.refresh(forceSources: true)
             let sysState = await MainActor.run { MacSystemControlBridge.currentState() }
             send(WireEnvelope(type: .systemControlState, payload: sysState), to: session)
             let sessionId = session.id

@@ -22,8 +22,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,18 +45,25 @@ import androidx.compose.material.icons.rounded.Dangerous
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,11 +78,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.phonedeck.app.data.protocol.MediaSourceItem
 import com.phonedeck.app.data.protocol.SystemControlStatePayload
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
@@ -80,8 +97,11 @@ import kotlin.math.roundToInt
 
 /**
  * Tactile Elgato Stream Deck+ × Nothing Bento Console:
- * Zero nested box-in-box clutter — every surface sits cleanly on the OLED dot-matrix canvas
- * with asymmetric hierarchy, full-height scrub-fill faders, physical keycaps, and visual snap glyphs.
+ * 1. Live Now Playing Media Card with real title/artist/playing state + multi-source Switcher
+ * 2. Full-width tactile Volume (+ Mute) & Brightness (+ Mic) scrub-fill faders
+ * 3. Airy 2-column horizontal Mac Tools keycap grid (zero cramping)
+ * 4. Visual geometric Window Snap & Spaces hardware strip
+ * 5. Live Dual Clipboard Bridge showing actual contents of BOTH Mac and Android
  */
 @Composable
 fun MacControlDeckView(
@@ -93,19 +113,33 @@ fun MacControlDeckView(
     onGlobalAction: (actionId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showMediaSwitcher by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Asymmetric Hero Bento Stage: Stark-white Media Deck + Dual Tactile Scrub-Fill Faders
-        MediaAndFadersBento(
+        // 1. Live Now Playing Media Hero Card + Source Switcher
+        LiveMediaHeroCard(
+            controlState = controlState,
+            onPlayPause = { onSystemControl("media_play_pause", null, null) },
+            onPrev = { onSystemControl("media_prev", null, null) },
+            onNext = { onSystemControl("media_next", null, null) },
+            onOpenSwitcher = {
+                onSystemControl("refresh_media", null, null)
+                showMediaSwitcher = true
+            }
+        )
+
+        // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Brightness)
+        FadersStack(
             controlState = controlState,
             onSystemControl = onSystemControl
         )
 
-        // 2. Sculpted 3x2 Physical Elgato Tools Keycap Matrix (directly on OLED canvas)
+        // 3. Airy 2x3 Horizontal Elgato Tools Keycaps (spacious, zero cramping)
         ToolsKeycapMatrix(
             onOpenSpotlight = onOpenSpotlight,
             onOpenTerminal = onOpenTerminal,
@@ -113,175 +147,420 @@ fun MacControlDeckView(
             onGlobalAction = onGlobalAction
         )
 
-        // 3. Visual Window Snap & Spaces Hardware Strip (drawn layout glyphs, zero text soup)
+        // 4. Visual Window Snap & Spaces Hardware Strip
         WindowSnapHardwareStrip(onSystemControl = onSystemControl)
 
-        // 4. Clean 1-row Mac <-> Phone Clipboard Handoff Bar
-        ClipboardHandoffBar(
+        // 5. True Dual Clipboard Bridge showing actual Mac & Android contents
+        DualClipboardModule(
             macClipboard = controlState.clipboardText,
             onSystemControl = onSystemControl
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+    }
+
+    if (showMediaSwitcher) {
+        MediaSourceSwitcherDialog(
+            sources = controlState.mediaSources,
+            currentTitle = controlState.mediaTitle,
+            onRefresh = { onSystemControl("refresh_media", null, null) },
+            onSelectSource = { source ->
+                showMediaSwitcher = false
+                onSystemControl("switch_media_source", null, source.id)
+            },
+            onDismiss = { showMediaSwitcher = false }
+        )
     }
 }
 
 @Composable
-private fun MediaAndFadersBento(
+private fun LiveMediaHeroCard(
     controlState: SystemControlStatePayload,
-    onSystemControl: (String, Double?, String?) -> Unit
+    onPlayPause: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onOpenSwitcher: () -> Unit
 ) {
-    Row(
+    val hasTrack = controlState.mediaTitle.isNotBlank()
+    val isPlaying = controlState.mediaPlaying
+    val sourceLabel = controlState.mediaSource.ifBlank { "MAC MEDIA" }.uppercase()
+    val statusText = when {
+        isPlaying -> "PLAYING · $sourceLabel"
+        hasTrack -> "PAUSED · $sourceLabel"
+        else -> "IDLE · $sourceLabel"
+    }
+    val sourceCount = controlState.mediaSources.size
+    val shape = RoundedCornerShape(16.dp)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(142.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .clip(shape)
+            .background(DeckColors.SurfaceInverted)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Left: Stark cold-white hero Media Pad (anchors visual hierarchy like 01 Connect on launcher)
-        val mediaShape = RoundedCornerShape(16.dp)
-        Column(
-            modifier = Modifier
-                .weight(0.92f)
-                .fillMaxHeight()
-                .clip(mediaShape)
-                .background(DeckColors.SurfaceInverted),
-            verticalArrangement = Arrangement.SpaceBetween
+        // Top strip: Live PLAYING/PAUSED indicator + Switch Media Source button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Main Play / Pause hit area
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clickable { onSystemControl("media_play_pause", null, null) }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "MEDIA",
-                        color = DeckColors.Canvas.copy(alpha = 0.55f),
-                        style = TextStyle(
-                            fontFamily = DeckFonts.Mono,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 9.5.sp,
-                            letterSpacing = 0.6.sp
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isPlaying) DeckColors.SignalRed else DeckColors.Canvas.copy(alpha = 0.35f)
                         )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(DeckColors.SignalRed)
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play / Pause",
-                        tint = DeckColors.Canvas,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Play",
-                        color = DeckColors.Canvas,
-                        fontFamily = DeckFonts.Interface,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 20.sp,
-                        letterSpacing = (-0.4).sp
-                    )
-                }
+                )
+                Text(
+                    text = statusText,
+                    color = DeckColors.Canvas.copy(alpha = 0.62f),
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            // Integrated Prev / Next bottom rail
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(DeckColors.Canvas.copy(alpha = 0.12f))
-            )
+            Spacer(modifier = Modifier.width(8.dp))
+
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(DeckColors.Canvas.copy(alpha = 0.09f))
+                    .clickable(onClick = onOpenSwitcher)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = "Switch media source",
+                    tint = DeckColors.Canvas,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = if (sourceCount > 0) "Switch ($sourceCount)" else "Switch",
+                    color = DeckColors.Canvas,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // Main row: Track/video title + artist on left, Prev / Play-Pause / Next controls on right
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenSwitcher),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = controlState.mediaTitle.ifBlank { "Nothing playing on Mac" },
+                    color = DeckColors.Canvas,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.3).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        controlState.mediaArtist.isNotBlank() -> controlState.mediaArtist
+                        hasTrack -> controlState.mediaSource.ifBlank { "Tap Switch to change source" }
+                        else -> "Tap Switch to pick a browser tab or app"
+                    },
+                    color = DeckColors.Canvas.copy(alpha = 0.58f),
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onSystemControl("media_prev", null, null) },
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.Canvas.copy(alpha = 0.08f))
+                        .clickable(onClick = onPrev),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous track",
                         tint = DeckColors.Canvas,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
+
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .height(18.dp)
-                        .background(DeckColors.Canvas.copy(alpha = 0.14f))
-                )
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.Canvas)
+                        .clickable(onClick = onPlayPause),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = DeckColors.SurfaceInverted,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onSystemControl("media_next", null, null) },
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.Canvas.copy(alpha = 0.08f))
+                        .clickable(onClick = onNext),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next track",
                         tint = DeckColors.Canvas,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
+    }
+}
 
-        // Right: Dual Full-Height Scrub-Fill Fader Strips (Volume + Brightness)
+@Composable
+private fun MediaSourceSwitcherDialog(
+    sources: List<MediaSourceItem>,
+    currentTitle: String,
+    onRefresh: () -> Unit,
+    onSelectSource: (MediaSourceItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val shape = RoundedCornerShape(18.dp)
         Column(
             modifier = Modifier
-                .weight(1.28f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .safeDrawingPadding()
+                .fillMaxWidth(0.92f)
+                .clip(shape)
+                .background(DeckColors.SurfaceRecessed)
+                .border(1.dp, DeckColors.HairlineStrong, shape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            TactileScrubFaderRow(
-                label = "VOL",
-                value = controlState.volume.toFloat(),
-                fillColor = if (controlState.muted) Color(0xFF2B2B33) else DeckColors.SignalRed,
-                icon = if (controlState.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                toggleLabel = if (controlState.muted) "OFF" else "MUTE",
-                toggleActive = controlState.muted,
-                toggleIcon = null,
-                onValueChange = { v -> onSystemControl("set_volume", v.toDouble(), null) },
-                onToggle = { onSystemControl("toggle_mute", null, null) },
-                modifier = Modifier.weight(1f)
-            )
-            TactileScrubFaderRow(
-                label = "BRI",
-                value = controlState.brightness.toFloat(),
-                fillColor = DeckColors.InkPrimary,
-                icon = Icons.Rounded.BrightnessHigh,
-                toggleLabel = null,
-                toggleActive = controlState.micMuted,
-                toggleIcon = if (controlState.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
-                onToggle = { onSystemControl("toggle_mic_mute", null, null) },
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Switch Media Source",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "Active players & browser tabs on Mac",
+                        color = DeckColors.InkMuted,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 11.5.sp
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(DeckColors.Surface)
+                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(9.dp))
+                        .clickable(onClick = onRefresh),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh media sources",
+                        tint = DeckColors.InkPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            if (sources.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DeckColors.Surface)
+                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(12.dp))
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = if (currentTitle.isNotBlank()) {
+                            "Currently playing: $currentTitle. Open Spotify, Music, or YouTube in Brave/Chrome to switch sources here."
+                        } else {
+                            "No active media players or YouTube/Spotify tabs detected on Mac."
+                        },
+                        color = DeckColors.InkSecondary,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((sources.size * 64).coerceAtMost(320).dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(sources, key = { it.id }) { source ->
+                        val itemShape = RoundedCornerShape(12.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(itemShape)
+                                .background(if (source.isActive) DeckColors.SurfaceRaised else DeckColors.Surface)
+                                .border(
+                                    1.dp,
+                                    if (source.isActive) DeckColors.SignalRed else DeckColors.Hairline,
+                                    itemShape
+                                )
+                                .clickable { onSelectSource(source) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        if (source.isActive) DeckColors.SignalRed.copy(alpha = 0.16f)
+                                        else Color.White.copy(alpha = 0.06f)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MusicNote,
+                                    contentDescription = null,
+                                    tint = if (source.isActive) DeckColors.SignalRed else DeckColors.InkPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = source.title,
+                                    color = DeckColors.InkPrimary,
+                                    fontFamily = DeckFonts.Interface,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = source.app,
+                                    color = if (source.isActive) DeckColors.SignalRed else DeckColors.InkMuted,
+                                    style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 10.sp)
+                                )
+                            }
+                            if (source.isActive) {
+                                Text(
+                                    text = "ACTIVE",
+                                    color = DeckColors.SignalRed,
+                                    style = TextStyle(
+                                        fontFamily = DeckFonts.Mono,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 9.5.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DeckColors.Surface)
+                    .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Close",
+                    color = DeckColors.InkSecondary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun FadersStack(
+    controlState: SystemControlStatePayload,
+    onSystemControl: (String, Double?, String?) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TactileScrubFaderRow(
+            label = "VOL",
+            value = controlState.volume.toFloat(),
+            fillColor = if (controlState.muted) Color(0xFF2B2B33) else DeckColors.SignalRed,
+            icon = if (controlState.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            toggleLabel = if (controlState.muted) "OFF" else "MUTE",
+            toggleActive = controlState.muted,
+            toggleIcon = null,
+            onValueChange = { v -> onSystemControl("set_volume", v.toDouble(), null) },
+            onToggle = { onSystemControl("toggle_mute", null, null) }
+        )
+        TactileScrubFaderRow(
+            label = "BRI",
+            value = controlState.brightness.toFloat(),
+            fillColor = DeckColors.InkPrimary,
+            icon = Icons.Rounded.BrightnessHigh,
+            toggleLabel = null,
+            toggleActive = controlState.micMuted,
+            toggleIcon = if (controlState.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+            onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
+            onToggle = { onSystemControl("toggle_mic_mute", null, null) }
+        )
     }
 }
 
@@ -295,8 +574,7 @@ private fun TactileScrubFaderRow(
     toggleActive: Boolean,
     toggleIcon: ImageVector?,
     onValueChange: (Float) -> Unit,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    onToggle: () -> Unit
 ) {
     var localFraction by remember(value) { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
     var lastSentMs by remember { mutableLongStateOf(0L) }
@@ -311,14 +589,15 @@ private fun TactileScrubFaderRow(
         }
     }
 
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(13.dp)
     val isLightFill = fillColor == DeckColors.InkPrimary
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Full-height tactile scrub bar
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -340,24 +619,22 @@ private fun TactileScrubFaderRow(
                     }
                 }
         ) {
-            // Smooth luminous fill bar (sharp boundary serves as clean scrub edge without colliding with text)
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(localFraction.coerceIn(0f, 1f))
                     .background(fillColor.copy(alpha = if (isLightFill) 0.24f else 0.88f))
             )
-            // Foreground icon + percentage readout
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = icon,
@@ -367,11 +644,11 @@ private fun TactileScrubFaderRow(
                     )
                     Text(
                         text = label,
-                        color = DeckColors.InkPrimary.copy(alpha = 0.78f),
+                        color = DeckColors.InkPrimary.copy(alpha = 0.80f),
                         style = TextStyle(
                             fontFamily = DeckFonts.Mono,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp
+                            fontSize = 10.5.sp
                         )
                     )
                 }
@@ -388,10 +665,9 @@ private fun TactileScrubFaderRow(
             }
         }
 
-        // End-cap hardware toggle (MUTE or MIC)
         Box(
             modifier = Modifier
-                .width(50.dp)
+                .width(56.dp)
                 .fillMaxHeight()
                 .clip(shape)
                 .background(if (toggleActive) DeckColors.SignalRed else DeckColors.SurfaceRecessed)
@@ -417,7 +693,7 @@ private fun TactileScrubFaderRow(
                     style = TextStyle(
                         fontFamily = DeckFonts.Mono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 9.5.sp
+                        fontSize = 10.sp
                     )
                 )
             }
@@ -425,6 +701,9 @@ private fun TactileScrubFaderRow(
     }
 }
 
+/**
+ * Airy 2x3 horizontal Elgato tool keycaps — generous width & spacing so nothing ever feels cramped.
+ */
 @Composable
 private fun ToolsKeycapMatrix(
     onOpenSpotlight: () -> Unit,
@@ -432,13 +711,13 @@ private fun ToolsKeycapMatrix(
     onStartVoiceType: () -> Unit,
     onGlobalAction: (String) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.Search,
                 label = "Spotlight",
                 sublabel = "⌘ SPACE",
-                accentDot = false,
+                danger = false,
                 onClick = onOpenSpotlight,
                 modifier = Modifier.weight(1f)
             )
@@ -446,33 +725,35 @@ private fun ToolsKeycapMatrix(
                 icon = Icons.Rounded.Terminal,
                 label = "Terminal",
                 sublabel = "RUN CMD",
-                accentDot = false,
+                danger = false,
                 onClick = onOpenTerminal,
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.Mic,
-                label = "Voice",
+                label = "Voice Type",
                 sublabel = "DICTATE",
-                accentDot = false,
+                danger = false,
                 onClick = onStartVoiceType,
                 modifier = Modifier.weight(1f)
             )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.CameraAlt,
-                label = "Capture",
+                label = "Screenshot",
                 sublabel = "CLIP+DESK",
-                accentDot = false,
+                danger = false,
                 onClick = { onGlobalAction("sys.screenshot") },
                 modifier = Modifier.weight(1f)
             )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.Dangerous,
                 label = "Kill Port",
                 sublabel = "DEV NET",
-                accentDot = true,
+                danger = true,
                 onClick = { onGlobalAction("dev.kill_port") },
                 modifier = Modifier.weight(1f)
             )
@@ -480,7 +761,7 @@ private fun ToolsKeycapMatrix(
                 icon = Icons.Rounded.Lock,
                 label = "Lock Mac",
                 sublabel = "SLEEP",
-                accentDot = true,
+                danger = true,
                 onClick = { onGlobalAction("sys.lock") },
                 modifier = Modifier.weight(1f)
             )
@@ -493,14 +774,14 @@ private fun DeckToolKeycap(
     icon: ImageVector,
     label: String,
     sublabel: String,
-    accentDot: Boolean,
+    danger: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(14.dp)
-    Box(
+    Row(
         modifier = modifier
-            .height(92.dp)
+            .height(66.dp)
             .clip(shape)
             .background(
                 Brush.verticalGradient(
@@ -515,61 +796,52 @@ private fun DeckToolKeycap(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (danger) DeckColors.SignalRed.copy(alpha = 0.14f)
+                    else Color.White.copy(alpha = 0.06f)
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.06f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = DeckColors.InkPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                if (accentDot) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.5.dp)
-                            .clip(CircleShape)
-                            .background(DeckColors.SignalRed)
-                    )
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = label,
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = sublabel,
-                    color = DeckColors.InkMuted,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 8.5.sp,
-                        letterSpacing = 0.4.sp
-                    ),
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (danger) DeckColors.SignalRed else DeckColors.InkPrimary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                letterSpacing = (-0.2).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = sublabel,
+                color = DeckColors.InkMuted,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.5.sp
+                ),
+                maxLines = 1
+            )
         }
     }
 }
@@ -584,7 +856,7 @@ private fun WindowSnapHardwareStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(50.dp)
             .clip(shape)
             .background(DeckColors.SurfaceRecessed)
             .border(1.dp, DeckColors.Hairline, shape)
@@ -640,7 +912,6 @@ private fun SnapGlyphButton(
             val h = size.height
             val stroke = 1.3.dp.toPx()
             val r = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
-            // Outer monitor outline
             drawRoundRect(
                 color = DeckColors.InkMuted,
                 topLeft = Offset(0f, 0f),
@@ -708,123 +979,240 @@ private fun SpaceArrowButton(
     }
 }
 
+/**
+ * True Dual Clipboard Bridge showing live actual text contents of BOTH Mac and Android clipboards
+ * with 1-tap Copy (Mac -> Android), Open URL, Send (Android -> Mac), and Paste (Cmd+V on Mac).
+ */
 @Composable
-private fun ClipboardHandoffBar(
+private fun DualClipboardModule(
     macClipboard: String,
     onSystemControl: (String, Double?, String?) -> Unit
 ) {
     val context = LocalContext.current
-    val trimmed = macClipboard.trim()
-    val isUrl = trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)
-    val shape = RoundedCornerShape(14.dp)
-
-    fun readPhoneClipboard(): String? {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
-        return cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.takeIf { it.isNotBlank() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }
 
-    Row(
+    fun readPhoneClipboard(): String {
+        return runCatching {
+            clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    var androidClipboard by remember { mutableStateOf(readPhoneClipboard()) }
+    val windowInfo = LocalWindowInfo.current
+
+    LaunchedEffect(windowInfo.isWindowFocused) {
+        if (windowInfo.isWindowFocused) {
+            androidClipboard = readPhoneClipboard()
+        }
+    }
+
+    DisposableEffect(clipboardManager, lifecycleOwner) {
+        val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+            androidClipboard = readPhoneClipboard()
+        }
+        val lifeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                androidClipboard = readPhoneClipboard()
+            }
+        }
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+        lifecycleOwner.lifecycle.addObserver(lifeObserver)
+        androidClipboard = readPhoneClipboard()
+        onDispose {
+            clipboardManager?.removePrimaryClipChangedListener(clipListener)
+            lifecycleOwner.lifecycle.removeObserver(lifeObserver)
+        }
+    }
+
+    val macText = macClipboard.trim()
+    val macIsUrl = macText.startsWith("http://", ignoreCase = true) || macText.startsWith("https://", ignoreCase = true)
+    val shape = RoundedCornerShape(14.dp)
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(DeckColors.SurfaceRecessed)
             .border(1.dp, DeckColors.Hairline, shape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        // MAC Clipboard Slot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "CLIPBOARD",
-                color = DeckColors.InkMuted,
-                style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 8.5.sp, letterSpacing = 0.6.sp)
-            )
-            Text(
-                text = trimmed.ifEmpty { "Mac clipboard synced" },
-                color = if (trimmed.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
-                fontFamily = DeckFonts.Mono,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        ClipboardIconButton(
-            icon = Icons.Rounded.ContentCopy,
-            description = "Copy Mac clipboard to phone",
-            accent = false
-        ) {
-            if (trimmed.isNotEmpty()) {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Mac Clipboard", trimmed))
-                Toast.makeText(context, "Copied Mac clipboard", Toast.LENGTH_SHORT).show()
-            }
-        }
-        if (isUrl) {
-            ClipboardIconButton(
-                icon = Icons.Rounded.OpenInBrowser,
-                description = "Open URL on phone",
-                accent = true
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted)
+                    )
+                    Text(
+                        text = "MAC CLIPBOARD",
+                        color = DeckColors.InkMuted,
+                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.6.sp)
+                    )
+                }
+                Text(
+                    text = macText.ifEmpty { "Empty" },
+                    color = if (macText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (macIsUrl) {
+                    ClipboardActionChip(
+                        icon = Icons.Rounded.OpenInBrowser,
+                        label = "Open",
+                        accent = true
+                    ) {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(macText))
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        }
+                    }
+                }
+                ClipboardActionChip(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "Copy",
+                    accent = false
+                ) {
+                    if (macText.isNotEmpty()) {
+                        clipboardManager?.setPrimaryClip(ClipData.newPlainText("Mac Clipboard", macText))
+                        androidClipboard = macText
+                        Toast.makeText(context, "Copied Mac → Android", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
-        ClipboardIconButton(
-            icon = Icons.AutoMirrored.Rounded.Send,
-            description = "Send phone clipboard to Mac",
-            accent = false
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(DeckColors.Hairline)
+        )
+
+        // ANDROID Clipboard Slot
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { androidClipboard = readPhoneClipboard() }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val phoneText = readPhoneClipboard()
-            if (phoneText != null) {
-                onSystemControl("set_clipboard", null, phoneText)
-            } else {
-                Toast.makeText(context, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(if (androidClipboard.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted)
+                    )
+                    Text(
+                        text = "ANDROID CLIPBOARD",
+                        color = DeckColors.InkMuted,
+                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.6.sp)
+                    )
+                }
+                Text(
+                    text = androidClipboard.ifEmpty { "Empty (tap to refresh)" },
+                    color = if (androidClipboard.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-        }
-        ClipboardIconButton(
-            icon = Icons.Rounded.ContentPasteGo,
-            description = "Paste phone clipboard on Mac",
-            accent = false
-        ) {
-            val phoneText = readPhoneClipboard()
-            if (phoneText != null) {
-                onSystemControl("paste_clipboard", null, phoneText)
-            } else {
-                Toast.makeText(context, "Phone clipboard is empty", Toast.LENGTH_SHORT).show()
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ClipboardActionChip(
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    label = "Send",
+                    accent = false
+                ) {
+                    val fresh = readPhoneClipboard().also { androidClipboard = it }
+                    if (fresh.isNotEmpty()) {
+                        onSystemControl("set_clipboard", null, fresh)
+                    } else {
+                        Toast.makeText(context, "Android clipboard is empty", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                ClipboardActionChip(
+                    icon = Icons.Rounded.ContentPasteGo,
+                    label = "Paste",
+                    accent = false
+                ) {
+                    val fresh = readPhoneClipboard().also { androidClipboard = it }
+                    if (fresh.isNotEmpty()) {
+                        onSystemControl("paste_clipboard", null, fresh)
+                    } else {
+                        Toast.makeText(context, "Android clipboard is empty", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ClipboardIconButton(
+private fun ClipboardActionChip(
     icon: ImageVector,
-    description: String,
+    label: String,
     accent: Boolean,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(9.dp)
-    Box(
+    Row(
         modifier = Modifier
-            .size(36.dp)
+            .height(34.dp)
             .clip(shape)
             .background(if (accent) DeckColors.SurfaceInverted else DeckColors.Surface)
-            .border(1.dp, if (accent) DeckColors.SurfaceInverted else DeckColors.Hairline, shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+            .border(1.dp, if (accent) DeckColors.SurfaceInverted else DeckColors.HairlineStrong, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = description,
+            contentDescription = label,
             tint = if (accent) DeckColors.Canvas else DeckColors.InkPrimary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = if (accent) DeckColors.Canvas else DeckColors.InkPrimary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp
         )
     }
 }

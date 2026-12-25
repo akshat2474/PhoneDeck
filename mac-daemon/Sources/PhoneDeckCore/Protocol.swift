@@ -691,6 +691,31 @@ public struct SystemControlPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct MediaSourceItem: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let app: String
+    public let title: String
+    public let subtitle: String?
+    public let kind: String
+    public let isActive: Bool
+
+    public init(
+        id: String,
+        app: String,
+        title: String,
+        subtitle: String? = nil,
+        kind: String = "browser_tab",
+        isActive: Bool = false
+    ) {
+        self.id = id
+        self.app = app
+        self.title = title
+        self.subtitle = subtitle
+        self.kind = kind
+        self.isActive = isActive
+    }
+}
+
 public struct SystemControlStatePayload: Codable, Sendable, Equatable {
     public let volume: Double
     public let muted: Bool
@@ -698,6 +723,11 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
     public let brightness: Double
     public let clipboardText: String
     public let clipboardChangeCount: Int
+    public let mediaTitle: String
+    public let mediaArtist: String
+    public let mediaSource: String
+    public let mediaPlaying: Bool
+    public let mediaSources: [MediaSourceItem]
 
     public init(
         volume: Double,
@@ -705,7 +735,12 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         micMuted: Bool,
         brightness: Double,
         clipboardText: String,
-        clipboardChangeCount: Int
+        clipboardChangeCount: Int,
+        mediaTitle: String = "",
+        mediaArtist: String = "",
+        mediaSource: String = "",
+        mediaPlaying: Bool = false,
+        mediaSources: [MediaSourceItem] = []
     ) {
         self.volume = volume
         self.muted = muted
@@ -713,6 +748,11 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         self.brightness = brightness
         self.clipboardText = clipboardText
         self.clipboardChangeCount = clipboardChangeCount
+        self.mediaTitle = mediaTitle
+        self.mediaArtist = mediaArtist
+        self.mediaSource = mediaSource
+        self.mediaPlaying = mediaPlaying
+        self.mediaSources = mediaSources
     }
 }
 

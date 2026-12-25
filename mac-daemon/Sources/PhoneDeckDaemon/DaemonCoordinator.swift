@@ -300,6 +300,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
                 self.lastTelemetry = sample
                 if clientCount > 0 {
                     await self.server.broadcastTelemetry(sample)
+                    _ = await MacMediaBridge.shared.refresh(forceSources: false)
                     let sysState = MacSystemControlBridge.currentState()
                     if sysState != self.lastSystemControlState {
                         self.lastSystemControlState = sysState
