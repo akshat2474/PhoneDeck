@@ -847,28 +847,17 @@ internal fun RemoteScreenLaunchCard(
                     letterSpacing = (-0.2).sp,
                     maxLines = 1
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(DeckColors.SignalRed)
-                    )
-                    Text(
-                        text = "120HZ · TOUCH & KEYBOARD",
-                        color = DeckColors.InkSecondary,
-                        style = TextStyle(
-                            fontFamily = DeckFonts.Mono,
-                            fontSize = 9.5.sp,
-                            letterSpacing = 0.4.sp
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = "120HZ · TOUCH & KEYBOARD",
+                    color = DeckColors.InkSecondary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 0.4.sp
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 

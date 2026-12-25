@@ -382,33 +382,18 @@ private fun LiveMediaHeroCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isPlaying) DeckColors.SignalRed
-                                    else if (hasArt) DeckColors.InkMuted
-                                    else DeckColors.Canvas.copy(alpha = 0.35f)
-                                )
-                        )
-                        Text(
-                            text = statusText,
-                            color = secondaryInk,
-                            style = TextStyle(
-                                fontFamily = DeckFonts.Mono,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.4.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = statusText,
+                        color = secondaryInk,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.4.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = controlState.mediaTitle.ifBlank { "Nothing playing on Mac" },
                         color = primaryInk,
