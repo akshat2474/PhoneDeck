@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DesktopMac
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -598,12 +599,8 @@ private fun CompactConsoleHeader(
             .replace("-", " ")
             .ifBlank { "PhoneDeck" }
     }
-    val (dotColor, connLabel) = when (session.phase) {
-        ConnectionPhase.CONNECTED -> {
-            val tag = if (session.transportLabel == "Wi-Fi") "LAN" else session.transportLabel
-            val rtt = session.rttMs?.let { "$tag · ${it}ms" } ?: tag
-            DeckColors.SemanticPositive to rtt
-        }
+    val statusPill: Pair<Color, String>? = when (session.phase) {
+        ConnectionPhase.CONNECTED -> null
         ConnectionPhase.CONNECTING -> DeckColors.SemanticCaution to "Connecting"
         ConnectionPhase.AWAITING_PIN -> DeckColors.SignalRed to "Enter pin"
         ConnectionPhase.DISCONNECTED -> DeckColors.InkMuted to "Pair"
@@ -618,48 +615,71 @@ private fun CompactConsoleHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = displayMacName,
-                color = DeckColors.InkPrimary,
-                fontFamily = DeckFonts.Interface,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
-                letterSpacing = (-0.3).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpenPairing)
-            )
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            val pillShape = RoundedCornerShape(9.dp)
             Row(
                 modifier = Modifier
-                    .clip(pillShape)
-                    .background(DeckColors.Surface)
-                    .border(1.dp, DeckColors.Hairline, pillShape)
-                    .clickable(onClick = onOpenPairing)
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .weight(1f)
+                    .clickable(onClick = onOpenPairing),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                )
-                Text(
-                    text = connLabel,
-                    color = DeckColors.InkSecondary,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 10.5.sp,
-                        fontFeatureSettings = "tnum"
+                if (session.phase == ConnectionPhase.CONNECTED) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(DeckColors.SemanticPositive)
                     )
+                }
+                Text(
+                    text = displayMacName,
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.3).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Switch Mac",
+                    tint = DeckColors.InkMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            if (statusPill != null) {
+                val (dotColor, connLabel) = statusPill
+                Spacer(modifier = Modifier.width(10.dp))
+
+                val pillShape = RoundedCornerShape(9.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(pillShape)
+                        .background(DeckColors.Surface)
+                        .border(1.dp, DeckColors.Hairline, pillShape)
+                        .clickable(onClick = onOpenPairing)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = connLabel,
+                        color = DeckColors.InkSecondary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontSize = 10.5.sp,
+                            fontFeatureSettings = "tnum"
+                        )
+                    )
+                }
             }
         }
         TelemetryInlineSubtitle(session = session, telemetryFlow = telemetryFlow)
