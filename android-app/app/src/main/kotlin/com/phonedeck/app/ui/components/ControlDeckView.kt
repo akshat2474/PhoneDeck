@@ -815,7 +815,7 @@ private fun FadersStack(
             fillColor = DeckColors.InkPrimary,
             icon = Icons.Rounded.BrightnessHigh,
             toggleActive = controlState.nightShiftEnabled,
-            toggleActiveColor = DeckColors.SemanticCaution,
+            toggleActiveColor = DeckColors.SurfaceInverted,
             toggleIcon = Icons.Rounded.Bedtime,
             toggleDescription = if (controlState.nightShiftEnabled) "Disable Night Shift" else "Enable Night Shift",
             onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
@@ -926,7 +926,7 @@ private fun TactileScrubFaderRow(
             }
         }
 
-        val toggleTint = if (toggleActive && toggleActiveColor == DeckColors.SemanticCaution) {
+        val toggleTint = if (toggleActive && toggleActiveColor == DeckColors.SurfaceInverted) {
             DeckColors.Canvas
         } else {
             DeckColors.InkPrimary
