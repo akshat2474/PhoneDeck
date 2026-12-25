@@ -24,12 +24,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
@@ -460,169 +463,282 @@ private fun MediaSourceSwitcherDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        val shape = RoundedCornerShape(18.dp)
+        val sheetShape = RoundedCornerShape(20.dp)
         Column(
             modifier = Modifier
                 .safeDrawingPadding()
-                .fillMaxWidth(0.92f)
-                .clip(shape)
-                .background(DeckColors.SurfaceRecessed)
-                .border(1.dp, DeckColors.HairlineStrong, shape)
+                .fillMaxWidth(0.94f)
+                .clip(sheetShape)
+                .background(DeckColors.Canvas)
+                .border(1.dp, DeckColors.HairlineStrong, sheetShape)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Switch Media Source",
-                        color = DeckColors.InkPrimary,
-                        fontFamily = DeckFonts.Interface,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
-                    )
-                    Text(
-                        text = "Active players & browser tabs on Mac",
-                        color = DeckColors.InkMuted,
-                        fontFamily = DeckFonts.Interface,
-                        fontSize = 11.5.sp
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(DeckColors.Surface)
-                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(9.dp))
-                        .clickable(onClick = onRefresh),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh media sources",
-                        tint = DeckColors.InkPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            MediaSwitcherHeader(
+                sourceCount = sources.size,
+                onRefresh = onRefresh,
+                onDismiss = onDismiss
+            )
 
             if (sources.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(DeckColors.Surface)
-                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(12.dp))
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = if (currentTitle.isNotBlank()) {
-                            "Currently playing: $currentTitle. Open Spotify, Music, or YouTube in Brave/Chrome to switch sources here."
-                        } else {
-                            "No active media players or YouTube/Spotify tabs detected on Mac."
-                        },
-                        color = DeckColors.InkSecondary,
-                        fontFamily = DeckFonts.Interface,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-                }
+                MediaSwitcherEmptyState(currentTitle = currentTitle)
             } else {
+                val listShape = RoundedCornerShape(14.dp)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height((sources.size * 64).coerceAtMost(320).dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(max = 460.dp)
+                        .clip(listShape)
+                        .background(DeckColors.SurfaceRecessed)
+                        .border(1.dp, DeckColors.Hairline, listShape)
                 ) {
-                    items(sources, key = { it.id }) { source ->
-                        val itemShape = RoundedCornerShape(12.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(itemShape)
-                                .background(if (source.isActive) DeckColors.SurfaceRaised else DeckColors.Surface)
-                                .border(
-                                    1.dp,
-                                    if (source.isActive) DeckColors.SignalRed else DeckColors.Hairline,
-                                    itemShape
-                                )
-                                .clickable { onSelectSource(source) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    itemsIndexed(sources, key = { _, item -> item.id }) { index, source ->
+                        MediaSourceRow(
+                            source = source,
+                            onClick = { onSelectSource(source) }
+                        )
+                        if (index < sources.lastIndex) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(
-                                        if (source.isActive) DeckColors.SignalRed.copy(alpha = 0.16f)
-                                        else Color.White.copy(alpha = 0.06f)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (source.isActive) DeckColors.SignalRed else DeckColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = source.title,
-                                    color = DeckColors.InkPrimary,
-                                    fontFamily = DeckFonts.Interface,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = source.app,
-                                    color = if (source.isActive) DeckColors.SignalRed else DeckColors.InkMuted,
-                                    style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 10.sp)
-                                )
-                            }
-                            if (source.isActive) {
-                                Text(
-                                    text = "ACTIVE",
-                                    color = DeckColors.SignalRed,
-                                    style = TextStyle(
-                                        fontFamily = DeckFonts.Mono,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 9.5.sp
-                                    )
-                                )
-                            }
+                                    .fillMaxWidth()
+                                    .padding(start = 108.dp, end = 12.dp)
+                                    .height(1.dp)
+                                    .background(DeckColors.Hairline)
+                            )
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DeckColors.Surface)
-                    .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center
+@Composable
+private fun MediaSwitcherHeader(
+    sourceCount: Int,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Media sources",
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp
+            )
+            Text(
+                text = if (sourceCount == 1) "1 open on Mac" else "$sourceCount open on Mac",
+                color = DeckColors.InkMuted,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 12.sp,
+                    fontFeatureSettings = "tnum"
+                )
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MediaSheetIconButton(
+                icon = Icons.Rounded.Refresh,
+                contentDescription = "Refresh media sources",
+                onClick = onRefresh
+            )
+            MediaSheetIconButton(
+                icon = Icons.Rounded.Close,
+                contentDescription = "Close media sources",
+                onClick = onDismiss
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaSheetIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(shape)
+            .background(DeckColors.Surface)
+            .border(1.dp, DeckColors.Hairline, shape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = DeckColors.InkSecondary,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun MediaSwitcherEmptyState(currentTitle: String) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, shape)
+            .padding(16.dp)
+    ) {
+        Text(
+            text = if (currentTitle.isNotBlank()) {
+                "Currently playing $currentTitle. Open Spotify, Music, or YouTube in Brave or Chrome to switch sources here."
+            } else {
+                "No media players or YouTube tabs open on Mac"
+            },
+            color = DeckColors.InkSecondary,
+            fontFamily = DeckFonts.Interface,
+            fontSize = 13.sp,
+            lineHeight = 18.sp
+        )
+    }
+}
+
+@Composable
+private fun MediaSourceRow(
+    source: MediaSourceItem,
+    onClick: () -> Unit
+) {
+    val rowBg = if (source.isActive) DeckColors.SurfaceRaised else Color.Transparent
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        MediaSourceThumbnail(
+            artworkBase64 = source.artworkBase64,
+            title = source.title,
+            isActive = source.isActive
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = source.title,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = if (source.isActive) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 13.5.sp,
+                lineHeight = 17.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "Close",
-                    color = DeckColors.InkSecondary,
+                    text = source.app,
+                    color = DeckColors.InkMuted,
                     fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (source.isActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(DeckColors.SignalRed)
+                    )
+                    Text(
+                        text = "Active",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaSourceThumbnail(
+    artworkBase64: String?,
+    title: String,
+    isActive: Boolean
+) {
+    val bitmap = remember(artworkBase64) { decodeMediaArtwork(artworkBase64) }
+    val thumbShape = RoundedCornerShape(8.dp)
+    val isLandscape = bitmap != null && bitmap.width > bitmap.height * 1.22f
+
+    Box(
+        modifier = Modifier
+            .size(width = 84.dp, height = 48.dp)
+            .clip(thumbShape)
+            .background(DeckColors.Surface)
+            .border(
+                width = 1.dp,
+                color = if (isActive) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
+                shape = thumbShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            if (!isLandscape) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.28f,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+            Image(
+                bitmap = bitmap,
+                contentDescription = title,
+                contentScale = if (isLandscape) ContentScale.Crop else ContentScale.Fit,
+                modifier = Modifier.matchParentSize()
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = DeckColors.InkMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
                 )
             }
         }

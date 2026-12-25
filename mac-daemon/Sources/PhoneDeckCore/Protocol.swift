@@ -698,6 +698,7 @@ public struct MediaSourceItem: Codable, Sendable, Equatable, Identifiable {
     public let subtitle: String?
     public let kind: String
     public let isActive: Bool
+    public let artworkBase64: String?
 
     public init(
         id: String,
@@ -705,7 +706,8 @@ public struct MediaSourceItem: Codable, Sendable, Equatable, Identifiable {
         title: String,
         subtitle: String? = nil,
         kind: String = "browser_tab",
-        isActive: Bool = false
+        isActive: Bool = false,
+        artworkBase64: String? = nil
     ) {
         self.id = id
         self.app = app
@@ -713,6 +715,7 @@ public struct MediaSourceItem: Codable, Sendable, Equatable, Identifiable {
         self.subtitle = subtitle
         self.kind = kind
         self.isActive = isActive
+        self.artworkBase64 = artworkBase64
     }
 }
 

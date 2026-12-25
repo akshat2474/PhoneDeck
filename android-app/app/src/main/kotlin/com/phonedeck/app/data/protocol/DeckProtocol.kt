@@ -303,7 +303,8 @@ data class MediaSourceItem(
     val title: String,
     val subtitle: String? = null,
     val kind: String = "browser_tab",
-    val isActive: Boolean = false
+    val isActive: Boolean = false,
+    val artworkBase64: String? = null
 )
 
 @Serializable

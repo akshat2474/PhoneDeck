@@ -45,6 +45,7 @@ public final class MacMediaBridge: @unchecked Sendable {
     private var cachedEntries: [ScannedMediaEntry] = []
     private var preferredSourceId: String?
     private var artworkCache: [String: String] = [:]
+    private var sourceThumbCache: [String: String] = [:]
 
     private init() {
         let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
@@ -93,6 +94,14 @@ public final class MacMediaBridge: @unchecked Sendable {
 
         let preferredId = lock.withLock { preferredSourceId }
         let matchedIdx = resolveActiveIndex(entries: entries, mrTitle: mrTitle, preferredId: preferredId)
+        let activeEntry = matchedIdx.flatMap { idx in idx < entries.count ? entries[idx] : nil }
+
+        async let heroArtTask = resolveArtworkBase64(
+            mrArtData: mrArtData,
+            artworkUrl: activeEntry?.artworkUrl
+        )
+        async let rowThumbsTask = resolveRowThumbnails(entries: entries, activeIndex: matchedIdx, mrArtData: mrArtData)
+        let (artworkBase64, rowThumbs) = await (heroArtTask, rowThumbsTask)
 
         let taggedSources: [MediaSourceItem] = entries.enumerated().map { idx, entry in
             MediaSourceItem(
@@ -101,20 +110,15 @@ public final class MacMediaBridge: @unchecked Sendable {
                 title: entry.item.title,
                 subtitle: entry.item.subtitle,
                 kind: entry.item.kind,
-                isActive: idx == matchedIdx
+                isActive: idx == matchedIdx,
+                artworkBase64: rowThumbs[idx]
             )
         }
 
-        let activeEntry = matchedIdx.flatMap { idx in idx < entries.count ? entries[idx] : nil }
         let finalTitle = !mrTitle.isEmpty ? mrTitle : (activeEntry?.item.title ?? "")
         let finalArtist = !mrArtist.isEmpty ? mrArtist : (activeEntry?.item.subtitle ?? "")
         let finalSource = activeEntry?.item.app ?? (finalTitle.isEmpty ? "" : "Mac Media")
         let finalPlaying = mrPlaying || (activeEntry?.isPlaying ?? false)
-
-        let artworkBase64 = await resolveArtworkBase64(
-            mrArtData: mrArtData,
-            artworkUrl: activeEntry?.artworkUrl
-        )
 
         let snap = MediaSnapshot(
             title: finalTitle,
@@ -175,7 +179,60 @@ public final class MacMediaBridge: @unchecked Sendable {
         return encoded
     }
 
-    private func compressImageDataToJpegBase64(_ data: Data, maxDimension: Int) -> String? {
+    private func resolveRowThumbnails(
+        entries: [ScannedMediaEntry],
+        activeIndex: Int?,
+        mrArtData: Data?
+    ) async -> [Int: String] {
+        let activeFallbackThumb: String? = mrArtData.flatMap { data in
+            data.isEmpty ? nil : compressImageDataToJpegBase64(data, maxDimension: 180, quality: 0.72)
+        }
+        return await withTaskGroup(of: (Int, String?).self, returning: [Int: String].self) { group in
+            for (idx, entry) in entries.enumerated() {
+                group.addTask { [self] in
+                    if let urlStr = entry.artworkUrl, !urlStr.isEmpty {
+                        let thumb = await self.fetchThumbnailBase64(urlStr: urlStr, maxDimension: 180, quality: 0.72)
+                        return (idx, thumb)
+                    }
+                    if idx == activeIndex, let activeFallbackThumb {
+                        return (idx, activeFallbackThumb)
+                    }
+                    return (idx, nil)
+                }
+            }
+            var result: [Int: String] = [:]
+            for await (idx, thumb) in group {
+                if let thumb { result[idx] = thumb }
+            }
+            return result
+        }
+    }
+
+    private func fetchThumbnailBase64(urlStr: String, maxDimension: Int, quality: Double) async -> String? {
+        if let cached = lock.withLock({ sourceThumbCache[urlStr] }) {
+            return cached
+        }
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 2.0)
+        req.cachePolicy = .returnCacheDataElseLoad
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty else {
+            return nil
+        }
+        guard let encoded = compressImageDataToJpegBase64(data, maxDimension: maxDimension, quality: quality) else {
+            return nil
+        }
+        lock.withLock {
+            if sourceThumbCache.count >= 48 {
+                sourceThumbCache.removeAll(keepingCapacity: true)
+            }
+            sourceThumbCache[urlStr] = encoded
+        }
+        return encoded
+    }
+
+    private func compressImageDataToJpegBase64(_ data: Data, maxDimension: Int, quality: Double = 0.78) -> String? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
@@ -203,7 +260,7 @@ public final class MacMediaBridge: @unchecked Sendable {
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: dstW, height: dstH))
         guard let scaled = ctx.makeImage() else { return nil }
         let rep = NSBitmapImageRep(cgImage: scaled)
-        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
             return nil
         }
         return jpeg.base64EncodedString()
