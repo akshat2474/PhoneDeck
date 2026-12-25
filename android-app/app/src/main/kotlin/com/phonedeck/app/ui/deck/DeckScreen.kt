@@ -33,15 +33,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +96,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun DeckRoute(
@@ -382,7 +385,8 @@ fun DeckScreen(
     onLaunchApp: (MacAppItem) -> Unit
 ) {
     val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN
-    var deckPage by remember { mutableIntStateOf(0) } // 0 = Control Deck, 1 = App Macros
+    val deckPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerScope = rememberCoroutineScope()
 
     Box(
         modifier = Modifier
@@ -390,7 +394,10 @@ fun DeckScreen(
             .background(if (isFullScreenScreen) Color.Black else DeckColors.Canvas)
             .then(
                 if (isFullScreenScreen) Modifier
-                else Modifier.safeDrawingPadding().padding(horizontal = 14.dp, vertical = 10.dp)
+                else Modifier
+                    .dotMatrixBackdrop(spacing = 14.dp, dotRadius = 0.75.dp)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             )
     ) {
         if (isFullScreenScreen) {
@@ -441,33 +448,39 @@ fun DeckScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         DeckPageToggleBar(
-                            selectedPage = deckPage,
+                            selectedPage = deckPagerState.currentPage,
                             activeAppName = session.activeAppName,
-                            onSelectPage = { deckPage = it }
+                            onSelectPage = { page ->
+                                pagerScope.launch { deckPagerState.animateScrollToPage(page) }
+                            }
                         )
-                        if (deckPage == 0) {
-                            MacControlDeckView(
-                                controlState = session.systemControl,
-                                onSystemControl = onSystemControl,
-                                onOpenSpotlight = onOpenSpotlight,
-                                onOpenTerminal = onOpenTerminal,
-                                onStartVoiceType = onStartVoiceType,
-                                onGlobalAction = onGlobalAction,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            )
-                        } else {
-                            MorphingKeycapGrid(
-                                profile = session.activeProfile,
-                                columns = 2,
-                                feedbackMap = session.actionFeedback,
-                                onKeyPressDown = onKeyPressDown,
-                                onInvokeAction = onInvokeAction,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            )
+                        HorizontalPager(
+                            state = deckPagerState,
+                            pageSpacing = 12.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) { page ->
+                            if (page == 0) {
+                                MacControlDeckView(
+                                    controlState = session.systemControl,
+                                    onSystemControl = onSystemControl,
+                                    onOpenSpotlight = onOpenSpotlight,
+                                    onOpenTerminal = onOpenTerminal,
+                                    onStartVoiceType = onStartVoiceType,
+                                    onGlobalAction = onGlobalAction,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                MorphingKeycapGrid(
+                                    profile = session.activeProfile,
+                                    columns = 2,
+                                    feedbackMap = session.actionFeedback,
+                                    onKeyPressDown = onKeyPressDown,
+                                    onInvokeAction = onInvokeAction,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
                     }
 
@@ -524,67 +537,57 @@ private fun DeckPageToggleBar(
     activeAppName: String,
     onSelectPage: (Int) -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val cleanApp = activeAppName
+        .replace(" Browser", "")
+        .take(12)
+        .ifBlank { "App" }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        DeckPagePill(
-            code = "01",
+        DeckUnderlineTab(
             label = "Control",
             selected = selectedPage == 0,
-            onClick = { onSelectPage(0) },
-            modifier = Modifier.weight(1f)
+            onClick = { onSelectPage(0) }
         )
-        DeckPagePill(
-            code = "02",
-            label = "${activeAppName.take(14)} Keys",
+        DeckUnderlineTab(
+            label = "$cleanApp Keys",
             selected = selectedPage == 1,
-            onClick = { onSelectPage(1) },
-            modifier = Modifier.weight(1f)
+            onClick = { onSelectPage(1) }
         )
     }
 }
 
 @Composable
-private fun DeckPagePill(
-    code: String,
+private fun DeckUnderlineTab(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(7.dp)
-    Row(
-        modifier = modifier
-            .height(30.dp)
-            .clip(shape)
-            .background(if (selected) DeckColors.SurfaceRaised else Color.Transparent)
-            .border(1.dp, if (selected) DeckColors.HairlineStrong else Color.Transparent, shape)
+    Column(
+        modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Text(
-            text = code,
-            color = if (selected) DeckColors.SignalRed else DeckColors.InkMuted,
-            style = TextStyle(fontFamily = DeckFonts.Mono, fontWeight = FontWeight.Medium, fontSize = 10.sp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
             text = label,
-            color = if (selected) DeckColors.InkPrimary else DeckColors.InkSecondary,
+            color = if (selected) DeckColors.InkPrimary else DeckColors.InkMuted,
             fontFamily = DeckFonts.Interface,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+        Box(
+            modifier = Modifier
+                .width(if (selected) 24.dp else 0.dp)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(DeckColors.SignalRed)
         )
     }
 }

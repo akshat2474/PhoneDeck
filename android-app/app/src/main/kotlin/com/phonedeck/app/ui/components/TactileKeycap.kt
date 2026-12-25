@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,38 +96,50 @@ fun TactileKeycap(
     val scope = rememberCoroutineScope()
     val latestOnPressDown by rememberUpdatedState(onPressDown)
     val latestOnReleaseInvoke by rememberUpdatedState(onReleaseInvoke)
-    val shape = RoundedCornerShape(12.dp)
 
     val isDestructive = remember(action.icon, action.kind) {
         action.kind == "kill_port_picker" ||
             action.icon.lowercase() in setOf("skull", "close", "stop", "mic_off", "volume_off")
     }
+    val isFeaturedPrimary = keyIndex == 1 && !isDestructive
     val inverted = isPressed || feedback.toggleActive
 
-    val surfaceColor = when {
-        inverted -> DeckColors.SurfaceInverted
-        feedback.state == ActionVisualState.PENDING -> DeckColors.SurfaceRaised
-        else -> DeckColors.Surface
+    val shape = RoundedCornerShape(16.dp)
+    val bgBrush = when {
+        inverted -> Brush.verticalGradient(listOf(DeckColors.SurfaceInverted, DeckColors.SurfaceInverted))
+        isFeaturedPrimary -> Brush.verticalGradient(listOf(Color(0xFF1F1F26), Color(0xFF131318)))
+        feedback.state == ActionVisualState.PENDING -> Brush.verticalGradient(listOf(Color(0xFF1D1D24), Color(0xFF15151B)))
+        else -> Brush.verticalGradient(listOf(Color(0xFF16161B), Color(0xFF0D0D11)))
     }
-    val borderColor = when {
-        inverted -> DeckColors.SurfaceInverted
-        feedback.state == ActionVisualState.ERROR -> DeckColors.SignalRed
-        feedback.state == ActionVisualState.SUCCESS -> DeckColors.SemanticPositive.copy(alpha = 0.75f)
-        else -> DeckColors.Hairline
+    val borderBrush = when {
+        inverted -> Brush.verticalGradient(listOf(DeckColors.SurfaceInverted, DeckColors.SurfaceInverted))
+        feedback.state == ActionVisualState.ERROR -> Brush.verticalGradient(listOf(DeckColors.SignalRed, DeckColors.SignalRed))
+        feedback.state == ActionVisualState.SUCCESS -> Brush.verticalGradient(
+            listOf(DeckColors.SemanticPositive.copy(alpha = 0.85f), DeckColors.SemanticPositive.copy(alpha = 0.4f))
+        )
+        isFeaturedPrimary -> Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x16FFFFFF)))
+        else -> Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x0DFFFFFF)))
     }
     val ledColor = when {
         feedback.state == ActionVisualState.ERROR -> DeckColors.SignalRed
         feedback.state == ActionVisualState.SUCCESS -> DeckColors.SemanticPositive
         feedback.state == ActionVisualState.PENDING -> DeckColors.SignalRed
         feedback.toggleActive -> DeckColors.SignalRed
-        isDestructive -> DeckColors.SignalRed.copy(alpha = 0.85f)
-        else -> DeckColors.DotMid
+        isDestructive -> DeckColors.SignalRed
+        isFeaturedPrimary -> DeckColors.SignalRed
+        else -> Color.Transparent
     }
     val primaryInk = if (inverted) DeckColors.Canvas else DeckColors.InkPrimary
-    val mutedInk = if (inverted) DeckColors.Canvas.copy(alpha = 0.55f) else DeckColors.InkMuted
+    val mutedInk = if (inverted) DeckColors.Canvas.copy(alpha = 0.58f) else DeckColors.InkMuted
+    val iconWellBg = when {
+        inverted -> DeckColors.Canvas.copy(alpha = 0.10f)
+        isDestructive -> DeckColors.SignalRed.copy(alpha = 0.14f)
+        isFeaturedPrimary -> Color.White.copy(alpha = 0.11f)
+        else -> Color.White.copy(alpha = 0.06f)
+    }
     val iconTint = when {
         inverted -> DeckColors.Canvas
-        isDestructive -> DeckColors.InkPrimary
+        isDestructive -> DeckColors.SignalRed
         else -> DeckColors.InkPrimary
     }
 
@@ -135,32 +148,21 @@ fun TactileKeycap(
             .graphicsLayer {
                 scaleX = pressScale.value
                 scaleY = pressScale.value
-                translationY = (1f - pressScale.value) * 48f
+                translationY = (1f - pressScale.value) * 52f
             }
             .clip(shape)
-            .background(surfaceColor)
-            .then(
-                if (feedback.toggleActive) {
-                    Modifier.dotMatrixBackdrop(
-                        spacing = 9.dp,
-                        dotRadius = 0.7.dp,
-                        color = DeckColors.Canvas.copy(alpha = 0.12f)
-                    )
-                } else {
-                    Modifier
-                }
-            )
+            .background(bgBrush)
             .drawBehind {
                 if (!inverted) {
-                    // Subtle mechanical bottom depth lip inside socket
+                    // Subtle anodized bottom socket lip for real physical keycap depth
                     drawRect(
-                        color = Color.Black.copy(alpha = 0.45f),
-                        topLeft = Offset(0f, size.height - 2.5.dp.toPx()),
-                        size = Size(size.width, 2.5.dp.toPx())
+                        color = Color.Black.copy(alpha = 0.55f),
+                        topLeft = Offset(0f, size.height - 3.dp.toPx()),
+                        size = Size(size.width, 3.dp.toPx())
                     )
                 }
             }
-            .border(1.dp, borderColor, shape)
+            .border(1.dp, borderBrush, shape)
             .pointerInput(action.id) {
                 while (true) {
                     awaitPointerEventScope {
@@ -169,7 +171,7 @@ fun TactileKeycap(
                         latestOnPressDown()
                         scope.launch {
                             pressScale.animateTo(
-                                targetValue = 0.965f,
+                                targetValue = 0.96f,
                                 animationSpec = tween(DeckMotion.FastMs, easing = DeckMotion.EaseOut)
                             )
                         }
@@ -187,61 +189,81 @@ fun TactileKeycap(
                     }
                 }
             }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(14.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top mechanical header: index number (01..08) + status LED dot
+            // Top row: Anchored recessed icon well on left + Shortcut badge / status LED on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(iconWellBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = resolveActionIcon(action.icon),
+                        contentDescription = action.label,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!action.subtitle.isNullOrBlank()) {
+                        ShortcutKeycapChip(
+                            text = action.subtitle,
+                            inverted = inverted
+                        )
+                    }
+                    if (ledColor != Color.Transparent) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(ledColor)
+                        )
+                    }
+                }
+            }
+
+            // Bottom row: Clean bold action label + quiet index code
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = action.label,
+                    color = primaryInk,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 Text(
                     text = keyIndex.toString().padStart(2, '0'),
                     color = mutedInk,
                     style = TextStyle(
                         fontFamily = DeckFonts.Mono,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontFeatureSettings = "tnum"
                     )
                 )
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(ledColor)
-                )
-            }
-
-            // Prominent glyph for instant peripheral recognition
-            Icon(
-                imageVector = resolveActionIcon(action.icon),
-                contentDescription = action.label,
-                tint = iconTint,
-                modifier = Modifier.size(22.dp)
-            )
-
-            // Bottom label stacked cleanly above shortcut legend (never truncates labels!)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = action.label,
-                    color = primaryInk,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!action.subtitle.isNullOrBlank()) {
-                    ShortcutKeycapChip(
-                        text = action.subtitle,
-                        inverted = inverted
-                    )
-                }
             }
         }
     }

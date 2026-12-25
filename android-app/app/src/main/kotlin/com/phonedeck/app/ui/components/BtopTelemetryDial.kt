@@ -96,51 +96,52 @@ fun BtopTelemetryCockpitContent(
 
     val shape = RoundedCornerShape(14.dp)
     if (compact) {
+        val sample = frameState.value.latest
+        val cpuInt = sample.cpuTotalPct.toInt().coerceIn(0, 100)
+        val gpuInt = sample.gpuUtilPct.toInt().coerceIn(0, 100)
+        val ramGb = sample.ramUsedBytes.toDouble() / 1_073_741_824.0
+        val ramTotalGb = (sample.ramTotalBytes.toDouble() / 1_073_741_824.0).coerceAtLeast(1.0)
+        val ramRatio = (ramGb / ramTotalGb).toFloat().coerceIn(0f, 1f)
+        val batPct = sample.batteryPct.coerceIn(0, 100)
+
         Row(
             modifier = modifier
+                .height(54.dp)
                 .clip(shape)
                 .background(DeckColors.SurfaceRecessed)
-                .dotMatrixBackdrop(spacing = 10.dp, dotRadius = 0.7.dp)
-                .border(1.dp, DeckColors.Hairline, shape)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .border(1.dp, DeckColors.Hairline, shape),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val cpuInt = frameState.value.latest.cpuTotalPct.toInt().coerceIn(0, 100)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                DotMatrixText(
-                    text = "$cpuInt%",
-                    dotSize = 2.2.dp,
-                    dotGap = 1.1.dp,
-                    litColor = if (cpuInt >= 75) DeckColors.SignalRed else DeckColors.InkPrimary,
-                    unlitColor = DeckColors.DotDim.copy(alpha = 0.7f)
-                )
-                Text(
-                    text = chipName.removePrefix("Apple ").uppercase(),
-                    color = DeckColors.InkMuted,
-                    style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.5.sp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                MetricSummaryRow(frameState = frameState)
-                DottedCoreMatrixStrip(
-                    frameState = frameState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(18.dp)
-                )
-            }
-            TelemetryWaveformPlot(
-                frameState = frameState,
-                modifier = Modifier
-                    .width(76.dp)
-                    .height(50.dp)
+            CompactInstrumentCell(
+                label = "CPU",
+                value = "$cpuInt%",
+                fillFraction = cpuInt / 100f,
+                accentColor = if (cpuInt >= 75) DeckColors.SignalRed else DeckColors.InkPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            CompactInstrumentDivider()
+            CompactInstrumentCell(
+                label = "MEM",
+                value = String.format("%.1fG", ramGb),
+                fillFraction = ramRatio,
+                accentColor = if (sample.ramPressure == "critical") DeckColors.SignalRed else DeckColors.InkPrimary,
+                modifier = Modifier.weight(1.1f)
+            )
+            CompactInstrumentDivider()
+            CompactInstrumentCell(
+                label = "GPU",
+                value = "$gpuInt%",
+                fillFraction = gpuInt / 100f,
+                accentColor = DeckColors.InkPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            CompactInstrumentDivider()
+            CompactInstrumentCell(
+                label = if (sample.batteryCharging) "CHG" else "BAT",
+                value = "$batPct%",
+                fillFraction = batPct / 100f,
+                accentColor = if (batPct <= 15 && !sample.batteryCharging) DeckColors.SignalRed else DeckColors.SemanticPositive,
+                modifier = Modifier.weight(1f)
             )
         }
         return
@@ -195,6 +196,66 @@ fun BtopTelemetryCockpitContent(
         )
         Spacer(modifier = Modifier.height(6.dp))
         BatteryStatusRow(frameState = frameState)
+    }
+}
+
+@Composable
+private fun CompactInstrumentDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(26.dp)
+            .background(DeckColors.Hairline)
+    )
+}
+
+@Composable
+private fun CompactInstrumentCell(
+    label: String,
+    value: String,
+    fillFraction: Float,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            color = DeckColors.InkMuted,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontSize = 8.5.sp,
+                letterSpacing = 0.6.sp
+            )
+        )
+        Text(
+            text = value,
+            color = DeckColors.InkPrimary,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                fontFeatureSettings = "tnum"
+            )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.68f)
+                .height(2.dp)
+                .clip(CircleShape)
+                .background(DeckColors.DotDim)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fillFraction.coerceIn(0.06f, 1f))
+                    .fillMaxHeight()
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        }
     }
 }
 
