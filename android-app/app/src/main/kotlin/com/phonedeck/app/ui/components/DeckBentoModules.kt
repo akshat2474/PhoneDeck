@@ -210,7 +210,7 @@ internal fun BentoControlsBlock(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(198.dp),
+            .height(194.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Left: Dual tall vertical tactile sliders (VOL + BRI)
@@ -580,11 +580,11 @@ internal fun BentoDualClipboardCard(
             .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onExpand)
     ) {
-        // Card header
+        // Compact card header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 8.dp),
+                .padding(start = 13.dp, end = 13.dp, top = 8.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -593,14 +593,14 @@ internal fun BentoDualClipboardCard(
                 color = DeckColors.InkPrimary,
                 fontFamily = DeckFonts.Interface,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
+                fontSize = 12.5.sp
             )
             Text(
                 text = "MAC ⇄ PHONE",
                 color = DeckColors.InkMuted,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     letterSpacing = 0.5.sp
                 )
             )
@@ -613,44 +613,35 @@ internal fun BentoDualClipboardCard(
                 .background(DeckColors.Hairline)
         )
 
-        // MAC clipboard slot
+        // Compact 1-line MAC clipboard slot
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted)
-                    )
-                    Text(
-                        text = "MAC",
-                        color = DeckColors.InkMuted,
-                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.5.sp)
-                    )
-                }
-                Text(
-                    text = macText.ifEmpty { "Empty" },
-                    color = if (macText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.5.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (macText.isNotEmpty()) DeckColors.InkPrimary else DeckColors.InkMuted)
+            )
+            Text(
+                text = "MAC",
+                color = DeckColors.InkMuted,
+                style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.4.sp),
+                modifier = Modifier.width(34.dp)
+            )
+            Text(
+                text = macText.ifEmpty { "Empty" },
+                color = if (macText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Mono,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (macIsUrl) {
@@ -680,49 +671,40 @@ internal fun BentoDualClipboardCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = 13.dp)
                 .height(1.dp)
                 .background(DeckColors.Hairline)
         )
 
-        // PHONE clipboard slot
+        // Compact 1-line PHONE clipboard slot
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (phoneText.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted)
-                    )
-                    Text(
-                        text = "PHONE",
-                        color = DeckColors.InkMuted,
-                        style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.5.sp)
-                    )
-                }
-                Text(
-                    text = phoneText.ifEmpty { "Empty · Tap to refresh" },
-                    color = if (phoneText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.5.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(if (phoneText.isNotEmpty()) DeckColors.SemanticPositive else DeckColors.InkMuted)
+            )
+            Text(
+                text = "PHONE",
+                color = DeckColors.InkMuted,
+                style = TextStyle(fontFamily = DeckFonts.Mono, fontSize = 9.sp, letterSpacing = 0.4.sp),
+                modifier = Modifier.width(34.dp)
+            )
+            Text(
+                text = phoneText.ifEmpty { "Empty" },
+                color = if (phoneText.isEmpty()) DeckColors.InkMuted else DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Mono,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ClipboardSmallIconButton(
@@ -755,7 +737,7 @@ private fun ClipboardSmallIconButton(
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(32.dp)
             .clip(shape)
             .background(if (highlighted) DeckColors.SurfaceInverted else DeckColors.SurfaceRecessed)
             .border(
@@ -774,7 +756,7 @@ private fun ClipboardSmallIconButton(
                 enabled -> DeckColors.InkPrimary
                 else -> DeckColors.InkMuted
             },
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
     }
 }
@@ -794,12 +776,12 @@ internal fun RemoteScreenLaunchCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(58.dp)
             .clip(shape)
             .background(DeckColors.Surface)
             .border(1.dp, DeckColors.HairlineStrong, shape)
             .clickable(onClick = onOpenScreen)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

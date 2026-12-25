@@ -153,9 +153,12 @@ fun MacControlDeckView(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Live Now Playing Media Hero Card + Source Switcher
+        // 1. Flagship full-width Remote Screen launch bar right below Mac identity
+        RemoteScreenLaunchCard(onOpenScreen = onOpenScreen)
+
+        // 2. Live Now Playing Media Hero Card + Source Switcher
         LiveMediaHeroCard(
             controlState = controlState,
             onPlayPause = { onSystemControl("media_play_pause", null, null) },
@@ -167,7 +170,7 @@ fun MacControlDeckView(
             }
         )
 
-        // 2. Option A Asymmetric Bento: Vertical VOL/BRI sliders beside 3 customizable home tiles + More
+        // 3. Asymmetric Bento: Vertical VOL/BRI sliders beside 3 customizable home tiles + More
         BentoControlsBlock(
             controlState = controlState,
             pinnedTools = pinnedTools,
@@ -176,7 +179,7 @@ fun MacControlDeckView(
             onOpenMoreTools = { showMoreTools = true }
         )
 
-        // 3. Generous Option B Dual Clipboard Card showing BOTH Mac & Android clipboards clearly
+        // 4. Compact Dual Clipboard Card (1-line MAC + 1-line PHONE with "..." + tap to expand)
         BentoDualClipboardCard(
             macClipboard = controlState.clipboardText,
             androidClipboard = clipboardBridge.text,
@@ -201,9 +204,6 @@ fun MacControlDeckView(
                 showClipboardSheet = true
             }
         )
-
-        // 4. Flagship full-width Remote Screen launch bar (fills space cleanly above bottom rail)
-        RemoteScreenLaunchCard(onOpenScreen = onOpenScreen)
     }
 
     if (showMediaSwitcher) {
