@@ -118,12 +118,14 @@ import kotlin.math.roundToInt
 @Composable
 fun MacControlDeckView(
     controlState: SystemControlStatePayload,
+    activeTransferCount: Int = 0,
     onSystemControl: (op: String, value: Double?, arg: String?) -> Unit,
     onOpenSpotlight: () -> Unit,
     onOpenTerminal: () -> Unit,
     onStartVoiceType: () -> Unit,
     onGlobalAction: (actionId: String) -> Unit,
     onOpenScreen: () -> Unit = {},
+    onOpenFiles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showMediaSwitcher by remember { mutableStateOf(false) }
@@ -144,6 +146,7 @@ fun MacControlDeckView(
             }
             DeckToolId.MIC_MUTE -> onSystemControl("toggle_mic_mute", null, null)
             DeckToolId.KEEP_AWAKE -> onSystemControl("toggle_keep_awake", null, null)
+            DeckToolId.FILES -> onOpenFiles()
             DeckToolId.DESKTOP -> onSystemControl("show_desktop", null, null)
             DeckToolId.SCREENSHOT -> onGlobalAction("sys.screenshot")
             DeckToolId.LOCK_MAC -> onGlobalAction("sys.lock")
@@ -199,6 +202,7 @@ fun MacControlDeckView(
             BentoDualClipboardCard(
                 macClipboard = controlState.clipboardText,
                 androidClipboard = clipboardBridge.text,
+                activeTransferCount = activeTransferCount,
                 onCopyMacToPhone = {
                     val macText = controlState.clipboardText.trim()
                     if (macText.isNotEmpty()) {
@@ -215,6 +219,7 @@ fun MacControlDeckView(
                     if (fresh.isNotEmpty()) onSystemControl("paste_clipboard", null, fresh)
                     else clipboardBridge.notifyEmpty()
                 },
+                onOpenFiles = onOpenFiles,
                 onExpand = {
                     clipboardBridge.refresh()
                     showClipboardSheet = true

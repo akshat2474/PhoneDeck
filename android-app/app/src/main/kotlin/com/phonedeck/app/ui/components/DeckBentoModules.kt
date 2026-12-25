@@ -44,7 +44,9 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,6 +83,7 @@ enum class DeckToolId(val id: String, val shortTag: String, val title: String) {
     AUDIO_OUT("audio_out", "AUDIO", "Audio Out"),
     MIC_MUTE("mic_mute", "MIC", "Mic Mute"),
     KEEP_AWAKE("keep_awake", "AWAKE", "Keep Awake"),
+    FILES("files", "FILES", "File Transfer"),
     DESKTOP("desktop", "DESK", "Desktop"),
     SCREENSHOT("screenshot", "SHOT", "Screenshot"),
     LOCK_MAC("lock_mac", "LOCK", "Lock Mac");
@@ -154,6 +157,15 @@ internal fun resolveToolSpec(
         label = "Awake",
         sublabel = if (controlState.keepAwakeEnabled) "CAFFEINE" else "SLEEP OK",
         active = controlState.keepAwakeEnabled,
+        activeColor = DeckColors.SurfaceInverted,
+        danger = false
+    )
+    DeckToolId.FILES -> ResolvedToolSpec(
+        toolId = toolId,
+        icon = Icons.Rounded.UploadFile,
+        label = "Files",
+        sublabel = "SEND · PULL",
+        active = false,
         activeColor = DeckColors.SurfaceInverted,
         danger = false
     )
@@ -558,9 +570,11 @@ private fun BentoMoreFolderTile(
 internal fun BentoDualClipboardCard(
     macClipboard: String,
     androidClipboard: String,
+    activeTransferCount: Int = 0,
     onCopyMacToPhone: () -> Unit,
     onSendPhoneToMac: () -> Unit,
     onPastePhoneToMac: () -> Unit,
+    onOpenFiles: () -> Unit,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -578,11 +592,11 @@ internal fun BentoDualClipboardCard(
             .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onExpand)
     ) {
-        // Compact card header
+        // Compact card header with integrated 1-tap Files Transfer pill (zero extra height)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp),
+                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -593,15 +607,44 @@ internal fun BentoDualClipboardCard(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp
             )
-            Text(
-                text = "MAC ⇄ PHONE",
-                color = DeckColors.InkMuted,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 0.5.sp
+            val filesPillShape = RoundedCornerShape(8.dp)
+            Row(
+                modifier = Modifier
+                    .clip(filesPillShape)
+                    .background(if (activeTransferCount > 0) DeckColors.SurfaceInverted else DeckColors.SurfaceRecessed)
+                    .border(
+                        1.dp,
+                        if (activeTransferCount > 0) DeckColors.SurfaceInverted else DeckColors.HairlineStrong,
+                        filesPillShape
+                    )
+                    .clickable(onClick = onOpenFiles)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (activeTransferCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(DeckColors.SignalRed)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = null,
+                        tint = DeckColors.InkPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = if (activeTransferCount > 0) "Files ($activeTransferCount)" else "Files",
+                    color = if (activeTransferCount > 0) DeckColors.Canvas else DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
                 )
-            )
+            }
         }
 
         Box(

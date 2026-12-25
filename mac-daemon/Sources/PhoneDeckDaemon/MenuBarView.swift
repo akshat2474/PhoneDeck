@@ -20,6 +20,7 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerSection
             pairingCard
+            fileTransferSection
             contextSection
             if !coordinator.pairedDevices.isEmpty {
                 hairlineDivider
@@ -132,6 +133,68 @@ struct MenuBarView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(MenuPalette.hairline, lineWidth: 1)
         )
+    }
+
+    private var fileTransferSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button(action: { coordinator.pickAndSendFilesToPhone() }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.doc")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Send file to phone")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(coordinator.connectedClients.isEmpty ? MenuPalette.inkMuted : MenuPalette.canvas)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(coordinator.connectedClients.isEmpty ? MenuPalette.surface : MenuPalette.inkPrimary)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(MenuPalette.hairline, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(coordinator.connectedClients.isEmpty)
+
+                Button(action: { coordinator.openDownloadsFolder() }) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                        .frame(width: 32, height: 30)
+                        .background(MenuPalette.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(MenuPalette.hairline, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Open ~/Downloads/PhoneDeck")
+            }
+
+            if let notice = coordinator.transferNotice, !notice.isEmpty {
+                Text(notice)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(MenuPalette.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            if let latest = coordinator.recentTransfers.first, let saved = latest.savedPath {
+                HStack {
+                    Text("Saved: \(latest.fileName)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Reveal") { coordinator.revealTransferFile(saved) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(MenuPalette.inkPrimary)
+                }
+            }
+        }
     }
 
     private var contextSection: some View {

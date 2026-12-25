@@ -369,6 +369,65 @@ final class PhoneDeckCoreTests: XCTestCase {
         XCTAssertFalse(apps.isEmpty)
         XCTAssertTrue(apps.contains { $0.bundleId == "com.brave.Browser" || $0.bundleId == "com.apple.finder" })
     }
+
+    func testBinaryFileChunkCodecAndBridgeSha256Integrity() async throws {
+        let tid = UUID()
+        let chunkData = Data((0..<4096).map { UInt8($0 & 0xFF) })
+        let encoded = BinaryFileChunkCodec.encode(transferId: tid, seq: 7, isFinal: true, payload: chunkData)
+        XCTAssertTrue(BinaryFileChunkCodec.isFileChunkPacket(encoded))
+        let decoded = try XCTUnwrap(BinaryFileChunkCodec.decode(encoded))
+        XCTAssertEqual(decoded.transferId, tid)
+        XCTAssertEqual(decoded.seq, 7)
+        XCTAssertTrue(decoded.isFinal)
+        XCTAssertEqual(decoded.payload, chunkData)
+
+        // Path traversal sanitization
+        XCTAssertEqual(FileTransferBridge.sanitizeFileName("../../etc/passwd"), "passwd")
+        XCTAssertNil(FileTransferBridge.isAuthorizedPullPath("/etc/passwd"))
+
+        // End-to-end FileTransferBridge incoming write + SHA-256 verification + dedupe
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let srcFile = tempDir.appendingPathComponent("src.bin")
+        let fullPayload = Data((0..<200_000).map { UInt8(($0 * 31) & 0xFF) })
+        try fullPayload.write(to: srcFile)
+        let expectedSha = try FileTransferBridge.computeSha256(of: srcFile)
+
+        let bridge = FileTransferBridge(downloadsDirectory: tempDir.appendingPathComponent("recv"))
+        let transferId = UUID()
+        let offer = FileOfferPayload(
+            transferId: transferId.uuidString,
+            fileName: "sample.bin",
+            sizeBytes: Int64(fullPayload.count),
+            mimeType: "application/octet-stream",
+            sha256: expectedSha,
+            direction: "phone_to_mac"
+        )
+        let started = await bridge.beginIncomingTransfer(offer)
+        XCTAssertTrue(started.ok)
+
+        let half = fullPayload.count / 2
+        let res1 = await bridge.appendIncomingChunk(
+            BinaryFileChunkCodec.DecodedChunk(transferId: transferId, seq: 0, isFinal: false, payload: fullPayload.prefix(half))
+        )
+        if case .failed(let f) = res1 { XCTFail("Unexpected failure on chunk 0: \(f.error ?? "")") }
+
+        let res2 = await bridge.appendIncomingChunk(
+            BinaryFileChunkCodec.DecodedChunk(transferId: transferId, seq: 1, isFinal: true, payload: fullPayload.dropFirst(half))
+        )
+        guard case .completed(let done, let record) = res2 else {
+            XCTFail("Expected transfer completion on final chunk")
+            return
+        }
+        XCTAssertTrue(done.ok)
+        XCTAssertTrue(done.sha256Verified)
+        XCTAssertEqual(record.sizeBytes, Int64(fullPayload.count))
+        let savedPath = try XCTUnwrap(done.savedPath)
+        let diskBytes = try Data(contentsOf: URL(fileURLWithPath: savedPath))
+        XCTAssertEqual(diskBytes, fullPayload)
+    }
 }
 
 private final class LockBox<Value: Sendable>: @unchecked Sendable {

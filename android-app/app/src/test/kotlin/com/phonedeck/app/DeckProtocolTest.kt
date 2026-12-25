@@ -7,6 +7,7 @@ import com.phonedeck.app.data.protocol.ProtocolCodec
 import com.phonedeck.app.data.protocol.TelemetryPayload
 import com.phonedeck.app.data.transport.DeckTransportManager
 import com.phonedeck.app.data.transport.DiscoveredMac
+import com.phonedeck.app.data.transport.FileTransferCodec
 import com.phonedeck.app.data.transport.PairingUriParser
 import com.phonedeck.app.data.transport.SavedDeviceRegistry
 import com.phonedeck.app.data.transport.SavedMacDevice
@@ -304,5 +305,27 @@ class DeckProtocolTest {
         val decoded = ProtocolCodec.decode(raw) as? IncomingMessage.AuthOk
         assertNotNull(decoded)
         assertEquals("192.168.1.25", decoded!!.payload.lanHost)
+    }
+
+    @Test
+    fun encodesAndDecodesBinaryFileChunkHeaderAndFileMessages() {
+        val tid = java.util.UUID.fromString("12345678-9abc-def0-1234-56789abcdef0")
+        val payload = ByteArray(256) { (it * 7).toByte() }
+        val encoded = FileTransferCodec.encode(tid, seq = 42L, isFinal = true, payload = payload)
+        assertTrue(FileTransferCodec.isFileChunkPacket(encoded))
+        assertEquals(FileTransferCodec.HEADER_SIZE + payload.size, encoded.size)
+
+        val decoded = FileTransferCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals(tid, decoded!!.transferId)
+        assertEquals(42L, decoded.seq)
+        assertTrue(decoded.isFinal)
+        assertTrue(payload.contentEquals(decoded.payload))
+
+        val offerRaw = """{"v":1,"type":"file_offer","payload":{"transferId":"$tid","fileName":"report.pdf","sizeBytes":1048576,"mimeType":"application/pdf","sha256":"abc123","direction":"mac_to_phone"}}"""
+        val offerMsg = ProtocolCodec.decode(offerRaw) as? IncomingMessage.FileOffer
+        assertNotNull(offerMsg)
+        assertEquals("report.pdf", offerMsg!!.payload.fileName)
+        assertEquals(1048576L, offerMsg.payload.sizeBytes)
     }
 }

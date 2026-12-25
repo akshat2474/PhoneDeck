@@ -73,6 +73,7 @@ import com.phonedeck.app.data.transport.DeckSessionState
 import com.phonedeck.app.data.transport.DeckTransportManager
 import com.phonedeck.app.data.transport.DeckWorkspaceMode
 import com.phonedeck.app.data.transport.DefaultDemoProfiles
+import com.phonedeck.app.data.transport.FileTransferStatus
 import com.phonedeck.app.data.transport.ScreenStreamStats
 import com.phonedeck.app.data.transport.ScreenVideoFrame
 import com.phonedeck.app.data.transport.TelemetryFrame
@@ -81,6 +82,7 @@ import com.phonedeck.app.system.HapticEngine
 import com.phonedeck.app.ui.components.ConnectionLauncherView
 import com.phonedeck.app.ui.components.DeckProfileRail
 import com.phonedeck.app.ui.components.DotMatrixText
+import com.phonedeck.app.ui.components.FileTransferSheetDialog
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppIcon
 import com.phonedeck.app.ui.components.MacAppsLauncherDialog
@@ -115,8 +117,18 @@ fun DeckRoute(
     var pairingPortOverride by remember { mutableStateOf<Int?>(null) }
     var showAppsDialog by remember { mutableStateOf(false) }
     var openAppKeysSeq by remember { mutableIntStateOf(0) }
+    var showFilesDialog by remember { mutableStateOf(false) }
     var showSpotlightDialog by remember { mutableStateOf(false) }
     var showTerminalDialog by remember { mutableStateOf(false) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            haptics.keyRelease()
+            transport.sendFileUrisToMac(uris)
+        }
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -252,6 +264,11 @@ fun DeckRoute(
             transport.queryMacApps()
             showAppsDialog = true
         },
+        onOpenFilesSheet = {
+            haptics.keyPress()
+            transport.queryMacFiles()
+            showFilesDialog = true
+        },
         onSwitchAppDirect = { app ->
             haptics.keyPress()
             transport.launchMacApp(bundleId = app.bundleId, name = app.name)
@@ -309,6 +326,30 @@ fun DeckRoute(
                 openAppKeysSeq += 1
             },
             onDismiss = { showAppsDialog = false }
+        )
+    }
+
+    if (showFilesDialog) {
+        FileTransferSheetDialog(
+            transfers = session.fileTransfers,
+            macFolder = session.macFilesFolder,
+            macFiles = session.macFiles,
+            onPickFilesToSend = {
+                haptics.keyPress()
+                filePickerLauncher.launch(arrayOf("*/*"))
+            },
+            onSelectMacFolder = { folder ->
+                transport.queryMacFiles(folder)
+            },
+            onPullMacFile = { file ->
+                haptics.keyPress()
+                transport.pullMacFile(file.path)
+            },
+            onCancelTransfer = { id ->
+                haptics.portKilled()
+                transport.cancelFileTransfer(id)
+            },
+            onDismiss = { showFilesDialog = false }
         )
     }
 
@@ -403,6 +444,7 @@ fun DeckScreen(
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit,
     onOpenAppsLauncher: () -> Unit,
+    onOpenFilesSheet: () -> Unit = {},
     onSwitchAppDirect: (MacAppItem) -> Unit,
     onSelectBrowser: (String) -> Unit,
     onFocusTab: (BrowserTabItem) -> Unit,
@@ -488,14 +530,17 @@ fun DeckScreen(
                         .fillMaxWidth()
                 ) { page ->
                     if (page == 0) {
+                        val activeTransfers = session.fileTransfers.count { it.status == FileTransferStatus.ACTIVE }
                         MacControlDeckView(
                             controlState = session.systemControl,
+                            activeTransferCount = activeTransfers,
                             onSystemControl = onSystemControl,
                             onOpenSpotlight = onOpenSpotlight,
                             onOpenTerminal = onOpenTerminal,
                             onStartVoiceType = onStartVoiceType,
                             onGlobalAction = onGlobalAction,
                             onOpenScreen = { onSelectMode(DeckWorkspaceMode.SCREEN) },
+                            onOpenFiles = onOpenFilesSheet,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {

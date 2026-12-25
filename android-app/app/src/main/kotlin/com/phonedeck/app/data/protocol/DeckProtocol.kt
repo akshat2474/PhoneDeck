@@ -359,6 +359,65 @@ data class HostThumbnailPayload(
     val capturedAtMs: Long = 0L
 )
 
+@Serializable
+data class FileOfferPayload(
+    val transferId: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val mimeType: String = "application/octet-stream",
+    val sha256: String = "",
+    val direction: String
+)
+
+@Serializable
+data class FileChunkAckPayload(
+    val transferId: String,
+    val receivedBytes: Long,
+    val nextSeq: Long
+)
+
+@Serializable
+data class FileCompletePayload(
+    val transferId: String,
+    val ok: Boolean,
+    val savedPath: String? = null,
+    val sha256Verified: Boolean = false,
+    val error: String? = null
+)
+
+@Serializable
+data class FileCancelPayload(
+    val transferId: String,
+    val reason: String
+)
+
+@Serializable
+data class QueryMacFilesPayload(
+    val requestId: String,
+    val folder: String = "downloads"
+)
+
+@Serializable
+data class MacFileItem(
+    val name: String,
+    val path: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val mimeType: String = "application/octet-stream"
+)
+
+@Serializable
+data class MacFilesListPayload(
+    val requestId: String,
+    val folder: String,
+    val files: List<MacFileItem> = emptyList()
+)
+
+@Serializable
+data class RequestMacFilePayload(
+    val path: String
+)
+
 sealed interface IncomingMessage {
     data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
     data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
@@ -375,6 +434,11 @@ sealed interface IncomingMessage {
     data class SystemControlState(val payload: SystemControlStatePayload) : IncomingMessage
     data class ShellOutput(val payload: ShellOutputPayload) : IncomingMessage
     data class HostThumbnail(val payload: HostThumbnailPayload) : IncomingMessage
+    data class FileOffer(val payload: FileOfferPayload) : IncomingMessage
+    data class FileChunkAck(val payload: FileChunkAckPayload) : IncomingMessage
+    data class FileComplete(val payload: FileCompletePayload) : IncomingMessage
+    data class FileCancel(val payload: FileCancelPayload) : IncomingMessage
+    data class MacFilesList(val payload: MacFilesListPayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
 }
@@ -411,6 +475,11 @@ object ProtocolCodec {
         "system_control_state" -> IncomingMessage.SystemControlState(json.decodeFromJsonElement(payload))
         "shell_output" -> IncomingMessage.ShellOutput(json.decodeFromJsonElement(payload))
         "host_thumbnail" -> IncomingMessage.HostThumbnail(json.decodeFromJsonElement(payload))
+        "file_offer" -> IncomingMessage.FileOffer(json.decodeFromJsonElement(payload))
+        "file_chunk_ack" -> IncomingMessage.FileChunkAck(json.decodeFromJsonElement(payload))
+        "file_complete" -> IncomingMessage.FileComplete(json.decodeFromJsonElement(payload))
+        "file_cancel" -> IncomingMessage.FileCancel(json.decodeFromJsonElement(payload))
+        "mac_files_list" -> IncomingMessage.MacFilesList(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)
     }

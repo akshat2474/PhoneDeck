@@ -20,6 +20,8 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var pairedDevices: [PairedDeviceInfo] = []
     public private(set) var permissions: PermissionStatus = PermissionChecker.currentStatus()
     public private(set) var lastTelemetry: TelemetryPayload?
+    public private(set) var recentTransfers: [MacTransferRecord] = []
+    public private(set) var transferNotice: String?
     private var lastSystemControlState: SystemControlStatePayload?
     public private(set) var serverError: String?
 
@@ -224,6 +226,43 @@ public final class DaemonCoordinator: DeckServerDelegate {
         }
     }
 
+    public func pickAndSendFilesToPhone() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Send files to PhoneDeck"
+        panel.prompt = "Send to Phone"
+        panel.allowsMultipleSelection = true
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let urls = panel.urls
+        transferNotice = urls.count == 1
+            ? "Sending \(urls[0].lastPathComponent)…"
+            : "Sending \(urls.count) files…"
+        Task { [weak self] in
+            guard let self else { return }
+            for url in urls {
+                let res = await self.server.sendFileToConnectedClients(url: url)
+                self.transferNotice = res.message
+            }
+            self.recentTransfers = await self.server.recentFileTransfers()
+        }
+    }
+
+    public func openDownloadsFolder() {
+        Task { [weak self] in
+            guard let self else { return }
+            let dir = await self.server.fileTransferDownloadsURL()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(dir)
+        }
+    }
+
+    public func revealTransferFile(_ path: String) {
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
     public var pairingHost: String {
         usbOnly ? "127.0.0.1" : localIP
     }
@@ -258,6 +297,15 @@ public final class DaemonCoordinator: DeckServerDelegate {
 
     public func authStateDidChange() async {
         await refreshAuthState()
+    }
+
+    public func fileTransferDidUpdate(_ records: [MacTransferRecord]) async {
+        self.recentTransfers = records
+        if let latest = records.first {
+            self.transferNotice = latest.direction == "phone_to_mac"
+                ? "Received \(latest.fileName)"
+                : "Sent \(latest.fileName)"
+        }
     }
 
     // MARK: - Private

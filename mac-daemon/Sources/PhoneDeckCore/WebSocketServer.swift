@@ -15,6 +15,11 @@ public protocol DeckServerDelegate: AnyObject, Sendable {
     func currentFrontBundleId() async -> String
     func clientListDidChange(_ clients: [ConnectedClientInfo]) async
     func authStateDidChange() async
+    func fileTransferDidUpdate(_ records: [MacTransferRecord]) async
+}
+
+public extension DeckServerDelegate {
+    func fileTransferDidUpdate(_ records: [MacTransferRecord]) async {}
 }
 
 private final class ClientSession: @unchecked Sendable {
@@ -146,6 +151,7 @@ public actor WebSocketServer {
     private let actionExecutor: ActionExecutor
     private let screenStreamer = ScreenStreamer()
     private let videoBroadcaster = VideoFrameBroadcaster()
+    private let fileBridge = FileTransferBridge()
     private weak var delegate: DeckServerDelegate?
 
     private let networkQueue = DispatchQueue(label: "com.phonedeck.ws", qos: .userInteractive)
@@ -178,6 +184,7 @@ public actor WebSocketServer {
 
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
+        wsOptions.maximumMessageSize = 4 * 1024 * 1024
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcpOptions)
@@ -253,6 +260,28 @@ public actor WebSocketServer {
         sessions.values.filter(\.authenticated).count
     }
 
+    public func fileTransferDownloadsURL() -> URL {
+        fileBridge.downloadsDirectory
+    }
+
+    public func recentFileTransfers() async -> [MacTransferRecord] {
+        await fileBridge.recentTransfers()
+    }
+
+    /// Streams a local Mac file to all currently connected authenticated phones.
+    public func sendFileToConnectedClients(url: URL) async -> (ok: Bool, message: String) {
+        let targets = sessions.values.filter(\.authenticated).map(\.id)
+        guard !targets.isEmpty else {
+            return (false, "No connected phone")
+        }
+        for sessionId in targets {
+            Task { [weak self] in
+                await self?.streamFile(at: url, toSessionId: sessionId)
+            }
+        }
+        return (true, "Sending \(url.lastPathComponent)")
+    }
+
     private func acceptConnection(_ connection: NWConnection) {
         let session = ClientSession(connection: connection)
         sessions[session.id] = session
@@ -277,7 +306,12 @@ public actor WebSocketServer {
                 return
             }
             if let data = content, !data.isEmpty, self.isWebSocketDataFrame(context) {
-                Task { await self.handleIncomingFrame(data, from: session) }
+                let isBinary = self.isBinaryWebSocketFrame(context) || BinaryFileChunkCodec.isFileChunkPacket(data)
+                if isBinary {
+                    Task { await self.handleIncomingBinaryFrame(data, from: session) }
+                } else {
+                    Task { await self.handleIncomingFrame(data, from: session) }
+                }
             }
             Task { await self.continueReceiving(for: session.id) }
         }
@@ -293,6 +327,33 @@ public actor WebSocketServer {
             return true
         }
         return meta.opcode == .text || meta.opcode == .binary
+    }
+
+    private nonisolated func isBinaryWebSocketFrame(_ context: NWConnection.ContentContext?) -> Bool {
+        guard let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata else {
+            return false
+        }
+        return meta.opcode == .binary
+    }
+
+    private func handleIncomingBinaryFrame(_ data: Data, from session: ClientSession) async {
+        guard session.authenticated,
+              let chunk = BinaryFileChunkCodec.decode(data) else {
+            return
+        }
+        let outcome = await fileBridge.appendIncomingChunk(chunk)
+        switch outcome {
+        case .ack(let ack):
+            send(WireEnvelope(type: .fileChunkAck, payload: ack), to: session)
+        case .completed(let done, _):
+            send(WireEnvelope(type: .fileComplete, payload: done), to: session)
+            let records = await fileBridge.recentTransfers()
+            await delegate?.fileTransferDidUpdate(records)
+        case .failed(let fail):
+            send(WireEnvelope(type: .fileComplete, payload: fail), to: session)
+        case .none:
+            break
+        }
     }
 
     private func handleIncomingFrame(_ data: Data, from session: ClientSession) async {
@@ -323,7 +384,28 @@ public actor WebSocketServer {
     private func dispatchAuthenticated(type: MessageType, data: Data, from session: ClientSession) async {
         if await dispatchDeckAndPorts(type: type, data: data, from: session) { return }
         if await dispatchBrowserAndApps(type: type, data: data, from: session) { return }
+        if await dispatchFileTransfer(type: type, data: data, from: session) { return }
         await dispatchScreenAndInput(type: type, data: data, from: session)
+    }
+
+    private func dispatchFileTransfer(type: MessageType, data: Data, from session: ClientSession) async -> Bool {
+        switch type {
+        case .fileOffer:
+            await handleFileOffer(data, from: session)
+        case .fileChunkAck:
+            await handleFileChunkAck(data)
+        case .fileComplete:
+            await handleFileComplete(data)
+        case .fileCancel:
+            await handleFileCancel(data)
+        case .queryMacFiles:
+            await handleQueryMacFiles(data, from: session)
+        case .requestMacFile:
+            await handleRequestMacFile(data, from: session)
+        default:
+            return false
+        }
+        return true
     }
 
     private func dispatchDeckAndPorts(type: MessageType, data: Data, from session: ClientSession) async -> Bool {
@@ -621,6 +703,191 @@ public actor WebSocketServer {
                 sessionId,
                 envelope: WireEnvelope(type: .shellOutput, payload: output)
             )
+        }
+    }
+
+    private func handleFileOffer(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<FileOfferPayload>.self, from: data) else { return }
+        let offer = env.payload
+        let started = await fileBridge.beginIncomingTransfer(offer)
+        if !started.ok {
+            send(
+                WireEnvelope(
+                    type: .fileComplete,
+                    payload: FileCompletePayload(
+                        transferId: offer.transferId,
+                        ok: false,
+                        error: started.error ?? "Could not start receive"
+                    )
+                ),
+                to: session
+            )
+            return
+        }
+        if offer.sizeBytes == 0, let uuid = UUID(uuidString: offer.transferId) {
+            let emptyChunk = BinaryFileChunkCodec.DecodedChunk(transferId: uuid, seq: 0, isFinal: true, payload: Data())
+            if case .completed(let done, _) = await fileBridge.appendIncomingChunk(emptyChunk) {
+                send(WireEnvelope(type: .fileComplete, payload: done), to: session)
+                let records = await fileBridge.recentTransfers()
+                await delegate?.fileTransferDidUpdate(records)
+            }
+            return
+        }
+        send(
+            WireEnvelope(
+                type: .fileChunkAck,
+                payload: FileChunkAckPayload(transferId: offer.transferId, receivedBytes: 0, nextSeq: 0)
+            ),
+            to: session
+        )
+    }
+
+    private func handleFileChunkAck(_ data: Data) async {
+        guard let env = try? decoder.decode(WireEnvelope<FileChunkAckPayload>.self, from: data) else { return }
+        await fileBridge.noteAck(env.payload)
+    }
+
+    private func handleFileComplete(_ data: Data) async {
+        guard let env = try? decoder.decode(WireEnvelope<FileCompletePayload>.self, from: data) else { return }
+        await fileBridge.clearTransferFlags(env.payload.transferId)
+        let records = await fileBridge.recentTransfers()
+        await delegate?.fileTransferDidUpdate(records)
+    }
+
+    private func handleFileCancel(_ data: Data) async {
+        guard let env = try? decoder.decode(WireEnvelope<FileCancelPayload>.self, from: data) else { return }
+        await fileBridge.noteCancel(env.payload.transferId)
+    }
+
+    private func handleQueryMacFiles(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<QueryMacFilesPayload>.self, from: data) else { return }
+        let sessionId = session.id
+        let req = env.payload
+        Task { [weak self] in
+            guard let self else { return }
+            let files = await self.fileBridge.listMacFiles(folder: req.folder)
+            await self.sendToSession(
+                sessionId,
+                envelope: WireEnvelope(
+                    type: .macFilesList,
+                    payload: MacFilesListPayload(requestId: req.requestId, folder: req.folder, files: files)
+                )
+            )
+        }
+    }
+
+    private func handleRequestMacFile(_ data: Data, from session: ClientSession) async {
+        guard let env = try? decoder.decode(WireEnvelope<RequestMacFilePayload>.self, from: data) else { return }
+        let sessionId = session.id
+        guard let authorizedURL = FileTransferBridge.isAuthorizedPullPath(env.payload.path) else {
+            send(
+                WireEnvelope(
+                    type: .actionResult,
+                    payload: ActionResultPayload(
+                        requestId: UUID().uuidString,
+                        actionId: "file.pull",
+                        ok: false,
+                        message: "File not in Downloads, Desktop, or Documents",
+                        durationMs: 0
+                    )
+                ),
+                to: session
+            )
+            return
+        }
+        Task { [weak self] in
+            await self?.streamFile(at: authorizedURL, toSessionId: sessionId)
+        }
+    }
+
+    private func streamFile(at url: URL, toSessionId sessionId: UUID) async {
+        let transferUUID = UUID()
+        let transferId = transferUUID.uuidString
+        let fileName = url.lastPathComponent
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let sizeBytes = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+        let mimeType = FileTransferBridge.mimeType(for: url)
+
+        let sha256: String
+        do {
+            sha256 = try FileTransferBridge.computeSha256(of: url)
+        } catch {
+            return
+        }
+
+        let offer = FileOfferPayload(
+            transferId: transferId,
+            fileName: fileName,
+            sizeBytes: sizeBytes,
+            mimeType: mimeType,
+            sha256: sha256,
+            direction: "mac_to_phone"
+        )
+        sendToSession(sessionId, envelope: WireEnvelope(type: .fileOffer, payload: offer))
+
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer {
+            try? handle.close()
+        }
+
+        var seq: UInt32 = 0
+        var sentBytes: Int64 = 0
+        var chunksSinceWindow = 0
+
+        if sizeBytes == 0 {
+            let packet = BinaryFileChunkCodec.encode(transferId: transferUUID, seq: 0, isFinal: true, payload: Data())
+            _ = await sendBinaryToSession(sessionId, data: packet)
+            await fileBridge.recordOutgoingCompletion(transferId: transferId, fileName: fileName, sizeBytes: 0, ok: true)
+            let records = await fileBridge.recentTransfers()
+            await delegate?.fileTransferDidUpdate(records)
+            return
+        }
+
+        while true {
+            if await fileBridge.isCancelled(transferId) {
+                await fileBridge.clearTransferFlags(transferId)
+                return
+            }
+            guard let chunk = try? handle.read(upToCount: BinaryFileChunkCodec.defaultChunkSize),
+                  !chunk.isEmpty else {
+                break
+            }
+            sentBytes += Int64(chunk.count)
+            let isFinal = sentBytes >= sizeBytes
+            let packet = BinaryFileChunkCodec.encode(
+                transferId: transferUUID,
+                seq: seq,
+                isFinal: isFinal,
+                payload: chunk
+            )
+            let ok = await sendBinaryToSession(sessionId, data: packet)
+            if !ok {
+                await fileBridge.clearTransferFlags(transferId)
+                return
+            }
+            seq += 1
+            chunksSinceWindow += 1
+            if !isFinal && chunksSinceWindow >= 8 {
+                chunksSinceWindow = 0
+                await fileBridge.waitForAck(transferId: transferId, timeoutMs: 2500)
+            }
+            if isFinal { break }
+        }
+
+        await fileBridge.recordOutgoingCompletion(transferId: transferId, fileName: fileName, sizeBytes: sizeBytes, ok: true)
+        await fileBridge.clearTransferFlags(transferId)
+        let records = await fileBridge.recentTransfers()
+        await delegate?.fileTransferDidUpdate(records)
+    }
+
+    private func sendBinaryToSession(_ sessionId: UUID, data: Data) async -> Bool {
+        guard let session = sessions[sessionId], session.authenticated else { return false }
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
+        let context = NWConnection.ContentContext(identifier: "fileChunk", metadata: [metadata])
+        return await withCheckedContinuation { cont in
+            session.connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { error in
+                cont.resume(returning: error == nil)
+            })
         }
     }
 

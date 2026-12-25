@@ -34,6 +34,13 @@ public enum MessageType: String, Codable, Sendable {
     case runShell = "run_shell"
     case shellOutput = "shell_output"
     case hostThumbnail = "host_thumbnail"
+    case fileOffer = "file_offer"
+    case fileChunkAck = "file_chunk_ack"
+    case fileComplete = "file_complete"
+    case fileCancel = "file_cancel"
+    case queryMacFiles = "query_mac_files"
+    case macFilesList = "mac_files_list"
+    case requestMacFile = "request_mac_file"
     case ping = "ping"
     case pong = "pong"
 }
@@ -811,5 +818,123 @@ public struct ShellOutputPayload: Codable, Sendable, Equatable {
         self.exitCode = exitCode
         self.output = output
         self.durationMs = durationMs
+    }
+}
+
+// MARK: - Two-Way Mac <-> Phone Binary File Transfer
+
+public struct FileOfferPayload: Codable, Sendable, Equatable {
+    public let transferId: String
+    public let fileName: String
+    public let sizeBytes: Int64
+    public let mimeType: String
+    public let sha256: String
+    public let direction: String // "mac_to_phone" | "phone_to_mac"
+
+    public init(
+        transferId: String,
+        fileName: String,
+        sizeBytes: Int64,
+        mimeType: String = "application/octet-stream",
+        sha256: String = "",
+        direction: String
+    ) {
+        self.transferId = transferId
+        self.fileName = fileName
+        self.sizeBytes = sizeBytes
+        self.mimeType = mimeType
+        self.sha256 = sha256
+        self.direction = direction
+    }
+}
+
+public struct FileChunkAckPayload: Codable, Sendable, Equatable {
+    public let transferId: String
+    public let receivedBytes: Int64
+    public let nextSeq: UInt32
+
+    public init(transferId: String, receivedBytes: Int64, nextSeq: UInt32) {
+        self.transferId = transferId
+        self.receivedBytes = receivedBytes
+        self.nextSeq = nextSeq
+    }
+}
+
+public struct FileCompletePayload: Codable, Sendable, Equatable {
+    public let transferId: String
+    public let ok: Bool
+    public let savedPath: String?
+    public let sha256Verified: Bool
+    public let error: String?
+
+    public init(
+        transferId: String,
+        ok: Bool,
+        savedPath: String? = nil,
+        sha256Verified: Bool = false,
+        error: String? = nil
+    ) {
+        self.transferId = transferId
+        self.ok = ok
+        self.savedPath = savedPath
+        self.sha256Verified = sha256Verified
+        self.error = error
+    }
+}
+
+public struct FileCancelPayload: Codable, Sendable, Equatable {
+    public let transferId: String
+    public let reason: String
+
+    public init(transferId: String, reason: String) {
+        self.transferId = transferId
+        self.reason = reason
+    }
+}
+
+public struct QueryMacFilesPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let folder: String // "downloads" | "desktop" | "documents"
+
+    public init(requestId: String, folder: String = "downloads") {
+        self.requestId = requestId
+        self.folder = folder
+    }
+}
+
+public struct MacFileItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { path }
+    public let name: String
+    public let path: String
+    public let sizeBytes: Int64
+    public let modifiedMs: Int64
+    public let mimeType: String
+
+    public init(name: String, path: String, sizeBytes: Int64, modifiedMs: Int64, mimeType: String) {
+        self.name = name
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.modifiedMs = modifiedMs
+        self.mimeType = mimeType
+    }
+}
+
+public struct MacFilesListPayload: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let folder: String
+    public let files: [MacFileItem]
+
+    public init(requestId: String, folder: String, files: [MacFileItem]) {
+        self.requestId = requestId
+        self.folder = folder
+        self.files = files
+    }
+}
+
+public struct RequestMacFilePayload: Codable, Sendable, Equatable {
+    public let path: String
+
+    public init(path: String) {
+        self.path = path
     }
 }

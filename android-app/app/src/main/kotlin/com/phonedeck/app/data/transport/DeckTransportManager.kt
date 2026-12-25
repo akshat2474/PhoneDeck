@@ -1,6 +1,7 @@
 package com.phonedeck.app.data.transport
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.view.Surface
 import androidx.compose.ui.graphics.ImageBitmap
@@ -12,20 +13,27 @@ import com.phonedeck.app.data.protocol.BrowserTabItem
 import com.phonedeck.app.data.protocol.BrowserTabOpPayload
 import com.phonedeck.app.data.protocol.DeckAction
 import com.phonedeck.app.data.protocol.DeckProfile
+import com.phonedeck.app.data.protocol.FileCancelPayload
+import com.phonedeck.app.data.protocol.FileChunkAckPayload
+import com.phonedeck.app.data.protocol.FileCompletePayload
+import com.phonedeck.app.data.protocol.FileOfferPayload
 import com.phonedeck.app.data.protocol.IncomingMessage
 import com.phonedeck.app.data.protocol.KillPortPayload
 import com.phonedeck.app.data.protocol.LaunchAppPayload
 import com.phonedeck.app.data.protocol.ListeningPort
 import com.phonedeck.app.data.protocol.MacAppItem
+import com.phonedeck.app.data.protocol.MacFileItem
 import com.phonedeck.app.data.protocol.MacWindowItem
 import com.phonedeck.app.data.protocol.PermissionStatus
 import com.phonedeck.app.data.protocol.PingPongPayload
 import com.phonedeck.app.data.protocol.ProtocolCodec
 import com.phonedeck.app.data.protocol.QueryAppsPayload
 import com.phonedeck.app.data.protocol.QueryBrowserTabsPayload
+import com.phonedeck.app.data.protocol.QueryMacFilesPayload
 import com.phonedeck.app.data.protocol.QueryPortsPayload
 import com.phonedeck.app.data.protocol.QueryWindowsPayload
 import com.phonedeck.app.data.protocol.RemoteInputPayload
+import com.phonedeck.app.data.protocol.RequestMacFilePayload
 import com.phonedeck.app.data.protocol.RunShellPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStartPayload
 import com.phonedeck.app.data.protocol.ScreenStreamStatusPayload
@@ -121,6 +129,9 @@ data class DeckSessionState(
     val macApps: List<MacAppItem> = emptyList(),
     val macWindows: List<MacWindowItem> = emptyList(),
     val systemControl: SystemControlStatePayload = SystemControlStatePayload(),
+    val fileTransfers: List<FileTransferRecord> = emptyList(),
+    val macFilesFolder: String = "downloads",
+    val macFiles: List<MacFileItem> = emptyList(),
     val shellHistory: List<ShellOutputPayload> = emptyList(),
     val shellRunning: Boolean = false,
     val screenStatus: ScreenStreamStatusPayload = ScreenStreamStatusPayload(streaming = false),
@@ -187,6 +198,16 @@ class DeckTransportManager(context: Context) {
     private val frameDecoder = ScreenFrameDecoder()
     private val h264Decoder = H264SurfaceDecoder(scope)
     private val demoController = DemoSessionController(scope)
+    private val pendingSharedFileUris = mutableListOf<Uri>()
+    private val fileTransferEngine = FileTransferEngine(
+        context = context.applicationContext,
+        scope = scope,
+        sendJson = { type, payload -> sendTypedJson(type, payload) },
+        sendBinary = { bytes -> socket?.send(bytes) == true },
+        socketQueueSize = { socket?.queueSize() ?: 0L },
+        onRecordsChanged = { updated -> _deckState.update { it.copy(fileTransfers = updated) } },
+        onToast = { message -> showToast(message) }
+    )
 
     private data class SavedDeviceConnectPlan(
         val device: SavedMacDevice,
@@ -700,6 +721,51 @@ class DeckTransportManager(context: Context) {
         socket?.send(ProtocolCodec.encode("system_control", req))
     }
 
+    fun sendFileUrisToMac(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (_deckState.value.phase != ConnectionPhase.CONNECTED) {
+            synchronized(pendingSharedFileUris) {
+                pendingSharedFileUris.addAll(uris)
+            }
+            showToast("Queued ${uris.size} file(s) — connecting to Mac…")
+            if (_deckState.value.phase == ConnectionPhase.DISCONNECTED) {
+                val firstSaved = _deckState.value.savedDevices.firstOrNull()
+                if (firstSaved != null) {
+                    connectToSavedDevice(firstSaved)
+                }
+            }
+            return
+        }
+        uris.forEach { fileTransferEngine.sendFileUri(it) }
+    }
+
+    fun queryMacFiles(folder: String = _deckState.value.macFilesFolder) {
+        _deckState.update { it.copy(macFilesFolder = folder) }
+        val req = QueryMacFilesPayload(requestId = UUID.randomUUID().toString(), folder = folder)
+        socket?.send(ProtocolCodec.encode("query_mac_files", req))
+    }
+
+    fun pullMacFile(path: String) {
+        val req = RequestMacFilePayload(path = path)
+        socket?.send(ProtocolCodec.encode("request_mac_file", req))
+    }
+
+    fun cancelFileTransfer(transferId: String) {
+        fileTransferEngine.cancelTransfer(transferId)
+    }
+
+    private fun sendTypedJson(type: String, payload: Any): Boolean {
+        val ws = socket ?: return false
+        val encoded = when (payload) {
+            is FileOfferPayload -> ProtocolCodec.encode(type, payload)
+            is FileChunkAckPayload -> ProtocolCodec.encode(type, payload)
+            is FileCompletePayload -> ProtocolCodec.encode(type, payload)
+            is FileCancelPayload -> ProtocolCodec.encode(type, payload)
+            else -> return false
+        }
+        return ws.send(encoded)
+    }
+
     fun runMacShell(command: String, openInTerminal: Boolean = false) {
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return
@@ -878,6 +944,10 @@ class DeckTransportManager(context: Context) {
     }
 
     private fun handleIncomingBinaryPacket(bytes: ByteString) {
+        if (FileTransferCodec.isFileChunkPacket(bytes)) {
+            fileTransferEngine.handleIncomingBinaryChunk(bytes)
+            return
+        }
         val header = ScreenFrameDecoder.parseHeader(bytes) ?: return
         if (header.frameType == ScreenFrameDecoder.FRAME_TYPE_H264) {
             val payload = bytes.substring(ScreenFrameDecoder.HEADER_SIZE).toByteArray()
@@ -1026,6 +1096,13 @@ class DeckTransportManager(context: Context) {
                 )
                 _deckState.update { it.copy(savedDevices = updated) }
             }
+            is IncomingMessage.FileOffer -> fileTransferEngine.handleIncomingOffer(msg.payload)
+            is IncomingMessage.FileChunkAck -> fileTransferEngine.handleIncomingAck(msg.payload)
+            is IncomingMessage.FileComplete -> fileTransferEngine.handleIncomingComplete(msg.payload)
+            is IncomingMessage.FileCancel -> fileTransferEngine.handleIncomingCancel(msg.payload)
+            is IncomingMessage.MacFilesList -> _deckState.update {
+                it.copy(macFilesFolder = msg.payload.folder, macFiles = msg.payload.files)
+            }
             else -> Unit
         }
     }
@@ -1091,6 +1168,10 @@ class DeckTransportManager(context: Context) {
             pendingSharedUrl = null
             launchMacApp(bundleId = null, name = null, url = shared)
         }
+        val queuedFiles = synchronized(pendingSharedFileUris) {
+            pendingSharedFileUris.toList().also { pendingSharedFileUris.clear() }
+        }
+        queuedFiles.forEach { fileTransferEngine.sendFileUri(it) }
     }
 
     private fun matchesSelectedSavedMac(selected: SavedMacDevice, actualHostName: String): Boolean {
