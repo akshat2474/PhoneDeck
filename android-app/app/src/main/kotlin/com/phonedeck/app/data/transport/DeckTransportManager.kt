@@ -931,6 +931,13 @@ class DeckTransportManager(context: Context) {
         }
         is IncomingMessage.Telemetry -> {
             _telemetryState.update { it.append(msg.payload) }
+            val currentHost = _deckState.value.hostName
+            if (currentHost.isNotBlank() && msg.payload.batteryPct in 0..100) {
+                val updated = tokenStore.updateLastBatteryPct(currentHost, msg.payload.batteryPct)
+                if (updated != _deckState.value.savedDevices) {
+                    _deckState.update { it.copy(savedDevices = updated) }
+                }
+            }
             true
         }
         is IncomingMessage.Pong -> {

@@ -563,8 +563,15 @@ public actor ScreenStreamer {
         )
     }
 
-    /// Captures a crisp, lightweight JPEG snapshot of the primary Mac display for Parsec/Moonlight-style host cards.
-    public func captureHostThumbnail(hostName: String, maxWidth: Int = 720) async -> HostThumbnailPayload? {
+    /// Captures a crisp JPEG preview of the Mac's real desktop wallpaper (clean, no messy open-window clutter),
+    /// falling back to a desktop-layer ScreenCaptureKit snapshot if the wallpaper is dynamic/unavailable.
+    public func captureHostThumbnail(hostName: String, maxWidth: Int = 800) async -> HostThumbnailPayload? {
+        if let wallpaperPayload = await MainActor.run(body: {
+            Self.loadDesktopWallpaperThumbnail(hostName: hostName, maxWidth: maxWidth)
+        }) {
+            return wallpaperPayload
+        }
+
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let display = content.displays.first else {
             return nil
@@ -581,13 +588,66 @@ public actor ScreenStreamer {
         cfg.scalesToFit = true
         cfg.colorSpaceName = CGColorSpace.sRGB
 
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // Exclude normal app windows (layer >= 0) so we capture the clean desktop wallpaper layer.
+        let appWindows = content.windows.filter { $0.windowLayer >= 0 }
+        let filter = SCContentFilter(display: display, excludingWindows: appWindows)
         guard let cgImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else {
             return nil
         }
 
         let rep = NSBitmapImageRep(cgImage: cgImage)
-        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.80]) else {
+            return nil
+        }
+        return HostThumbnailPayload(
+            hostName: hostName,
+            jpegBase64: jpeg.base64EncodedString(),
+            width: targetW,
+            height: targetH,
+            capturedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+    }
+
+    @MainActor
+    private static func loadDesktopWallpaperThumbnail(hostName: String, maxWidth: Int) -> HostThumbnailPayload? {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first,
+              let url = NSWorkspace.shared.desktopImageURL(for: screen),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+
+        let srcW = cgImage.width
+        let srcH = cgImage.height
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        // Render into a crisp 16:10 center-cropped preview matching MacBook display proportions.
+        let targetW = max(480, min(maxWidth, srcW))
+        let targetH = Int((Double(targetW) * 0.625).rounded())
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+
+        let scale = max(Double(targetW) / Double(srcW), Double(targetH) / Double(srcH))
+        let drawW = Double(srcW) * scale
+        let drawH = Double(srcH) * scale
+        let drawX = (Double(targetW) - drawW) / 2.0
+        let drawY = (Double(targetH) - drawH) / 2.0
+        ctx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+
+        guard let outImg = ctx.makeImage() else { return nil }
+        let rep = NSBitmapImageRep(cgImage: outImg)
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) else {
             return nil
         }
         return HostThumbnailPayload(

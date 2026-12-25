@@ -28,7 +28,8 @@ data class SavedMacDevice(
     val encryptedToken: String = "",
     val thumbnailPath: String? = null,
     val thumbnailUpdatedAtMs: Long = 0L,
-    val lastActiveApp: String? = null
+    val lastActiveApp: String? = null,
+    val lastBatteryPct: Int? = null
 )
 
 data class ResolvedEndpoint(
@@ -74,7 +75,8 @@ object SavedDeviceRegistry {
             } else {
                 matched?.thumbnailUpdatedAtMs ?: 0L
             },
-            lastActiveApp = incoming.lastActiveApp ?: matched?.lastActiveApp
+            lastActiveApp = incoming.lastActiveApp ?: matched?.lastActiveApp,
+            lastBatteryPct = incoming.lastBatteryPct ?: matched?.lastBatteryPct
         )
         val retained = existing.filterNot { item ->
             item.id == incoming.id ||
@@ -238,6 +240,19 @@ class TokenStore(context: Context) {
             } else {
                 dev
             }
+        }
+        persistSavedDevices(updated)
+        return updated
+    }
+
+    fun updateLastBatteryPct(hostName: String, batteryPct: Int): List<SavedMacDevice> {
+        val clamped = batteryPct.coerceIn(0, 100)
+        val id = SavedDeviceRegistry.normalizeId(hostName, lastHost)
+        val current = listSavedDevices()
+        val existing = current.firstOrNull { it.id == id || it.hostName.equals(hostName, ignoreCase = true) }
+        if (existing == null || existing.lastBatteryPct == clamped) return current
+        val updated = current.map { dev ->
+            if (dev.id == existing.id) dev.copy(lastBatteryPct = clamped) else dev
         }
         persistSavedDevices(updated)
         return updated

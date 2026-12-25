@@ -8,9 +8,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,8 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +71,7 @@ fun ConnectionLauncherView(
         modifier = modifier
             .fillMaxSize()
             .background(DeckColors.Canvas)
+            .dotMatrixBackdrop(spacing = 14.dp, dotRadius = 0.75.dp)
             .safeDrawingPadding()
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
@@ -76,78 +79,116 @@ fun ConnectionLauncherView(
         LauncherHeaderBar()
 
         if (!authError.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             LauncherErrorBanner(text = authError)
         }
 
-        Spacer(modifier = Modifier.height(26.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        when {
-            savedDevices.isEmpty() -> {
-                EmptyHostsView(
-                    nearbyUnsaved = nearbyUnsaved,
-                    onPairNearbyMac = onPairNearbyMac,
-                    onOpenManualPairing = onOpenManualPairing,
-                    modifier = Modifier.weight(1f)
-                )
+        if (savedDevices.isEmpty()) {
+            EmptyHostsView(
+                nearbyUnsaved = nearbyUnsaved,
+                onPairNearbyMac = onPairNearbyMac,
+                onOpenManualPairing = onOpenManualPairing,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            val pagerState = rememberPagerState(pageCount = { savedDevices.size })
+            val currentIndex = pagerState.currentPage.coerceIn(0, savedDevices.lastIndex)
+            val activeMac = savedDevices[currentIndex]
+            val isConnecting = connectingDeviceId == activeMac.id
+            val liveOnLan = remember(activeMac, discoveredMacs) {
+                SavedDeviceRegistry.isLiveOnLan(activeMac, discoveredMacs)
+            }
+            val resolvedLan = remember(activeMac, discoveredMacs) {
+                SavedDeviceRegistry.resolveLanCandidate(activeMac, discoveredMacs)
             }
 
-            savedDevices.size == 1 && nearbyUnsaved.isEmpty() -> {
-                val host = savedDevices.first()
-                SingleHostParsecLayout(
-                    device = host,
-                    discoveredMacs = discoveredMacs,
-                    isConnecting = connectingDeviceId == host.id,
-                    statusDetail = if (connectingDeviceId == host.id) connectionStatusDetail else null,
-                    onConnect = { mode -> onConnectSavedDevice(host, mode) },
-                    onRemove = { onRemoveSavedDevice(host.id) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(savedDevices, key = { it.id }) { device ->
-                        val isConnecting = connectingDeviceId == device.id
-                        HostPreviewCard(
-                            device = device,
-                            discoveredMacs = discoveredMacs,
-                            isConnecting = isConnecting,
-                            statusDetail = if (isConnecting) connectionStatusDetail else null,
-                            previewAspectRatio = 16f / 10f,
-                            onConnect = { mode -> onConnectSavedDevice(device, mode) },
-                            onRemove = { onRemoveSavedDevice(device.id) }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. Real macOS Wallpaper Host Poster Carousel (Nothing X + Parsec hybrid)
+                if (savedDevices.size == 1) {
+                    WallpaperHostPosterCard(
+                        device = activeMac,
+                        resolvedLanHost = resolvedLan?.host,
+                        liveOnLan = liveOnLan,
+                        isConnecting = isConnecting,
+                        statusDetail = if (isConnecting) connectionStatusDetail else null,
+                        onClick = { onConnectSavedDevice(activeMac, DeckWorkspaceMode.DECK) },
+                        onRemove = { onRemoveSavedDevice(activeMac.id) }
+                    )
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSpacing = 12.dp,
+                        contentPadding = PaddingValues(end = 20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { page ->
+                        val item = savedDevices[page]
+                        val itemLive = SavedDeviceRegistry.isLiveOnLan(item, discoveredMacs)
+                        val itemLan = SavedDeviceRegistry.resolveLanCandidate(item, discoveredMacs)
+                        val itemConnecting = connectingDeviceId == item.id
+                        WallpaperHostPosterCard(
+                            device = item,
+                            resolvedLanHost = itemLan?.host,
+                            liveOnLan = itemLive,
+                            isConnecting = itemConnecting,
+                            statusDetail = if (itemConnecting) connectionStatusDetail else null,
+                            onClick = { onConnectSavedDevice(item, DeckWorkspaceMode.DECK) },
+                            onRemove = { onRemoveSavedDevice(item.id) }
                         )
                     }
 
-                    if (nearbyUnsaved.isNotEmpty()) {
-                        item(key = "nearby_header") {
-                            Text(
-                                text = "Nearby on your network",
-                                color = DeckColors.InkMuted,
-                                fontFamily = DeckFonts.Interface,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 6.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(savedDevices.size) { i ->
+                            val selected = i == currentIndex
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 3.dp)
+                                    .height(5.dp)
+                                    .width(if (selected) 18.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) DeckColors.SignalRed else DeckColors.HairlineStrong)
                             )
-                        }
-                        items(nearbyUnsaved, key = { "${it.host}:${it.port}" }) { mac ->
-                            NearbyHostRow(mac = mac, onClick = { onPairNearbyMac(mac) })
                         }
                     }
                 }
+
+                // 2. Nothing OS × Teenage Engineering Asymmetric Bento Launch Matrix
+                BentoLaunchGrid(
+                    device = activeMac,
+                    isConnecting = isConnecting,
+                    statusDetail = if (isConnecting) connectionStatusDetail else null,
+                    onConnectMode = { mode -> onConnectSavedDevice(activeMac, mode) }
+                )
+
+                // 3. Sleek 3-Cell Hardware Instrument Strip (Battery · Route · Last Used)
+                HardwareTelemetryStrip(
+                    batteryPct = activeMac.lastBatteryPct,
+                    liveOnLan = liveOnLan,
+                    lastConnectedAtMs = activeMac.lastConnectedAtMs
+                )
+
+                // Optional newly discovered unsaved Mac strip on LAN
+                if (nearbyUnsaved.isNotEmpty()) {
+                    NearbyMacStrip(
+                        mac = nearbyUnsaved.first(),
+                        onClick = { onPairNearbyMac(nearbyUnsaved.first()) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        LauncherFooterBar(
-            onOpenManualPairing = onOpenManualPairing
-        )
+        LauncherFooterBar(onOpenManualPairing = onOpenManualPairing)
     }
 }
 
@@ -155,12 +196,12 @@ fun ConnectionLauncherView(
 private fun LauncherHeaderBar() {
     Box(
         modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.CenterStart
     ) {
         DotMatrixText(
             text = "PHONEDECK",
-            dotSize = 3.6.dp,
-            dotGap = 1.6.dp,
+            dotSize = 3.3.dp,
+            dotGap = 1.5.dp,
             litColor = DeckColors.InkPrimary,
             unlitColor = DeckColors.DotDim
         )
@@ -168,237 +209,247 @@ private fun LauncherHeaderBar() {
 }
 
 /**
- * Single-Mac layout inspired by Parsec / Moonlight:
- * puts the real Mac desktop preview card front and center, paired with real connection metadata
- * underneath so the screen feels purposeful and balanced with zero wasted space.
+ * Full-bleed macOS wallpaper poster card with crisp typography, live transport pill, and tap-to-connect.
  */
 @Composable
-private fun SingleHostParsecLayout(
+private fun WallpaperHostPosterCard(
     device: SavedMacDevice,
-    discoveredMacs: List<DiscoveredMac>,
+    resolvedLanHost: String?,
+    liveOnLan: Boolean,
     isConnecting: Boolean,
     statusDetail: String?,
-    onConnect: (DeckWorkspaceMode) -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit,
+    onRemove: () -> Unit
 ) {
-    val liveOnLan = remember(device, discoveredMacs) {
-        SavedDeviceRegistry.isLiveOnLan(device, discoveredMacs)
+    val previewBitmap = remember(device.thumbnailPath, device.thumbnailUpdatedAtMs) {
+        loadHostThumbnail(device.thumbnailPath)
     }
-    val resolvedLan = remember(device, discoveredMacs) {
-        SavedDeviceRegistry.resolveLanCandidate(device, discoveredMacs)
-    }
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (isConnecting) DeckColors.SignalRed else DeckColors.HairlineStrong
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 10.6f)
+            .clip(shape)
+            .border(1.dp, borderColor, shape)
+            .clickable(enabled = !isConnecting, onClick = onClick)
     ) {
-        HostPreviewCard(
-            device = device,
-            discoveredMacs = discoveredMacs,
-            isConnecting = isConnecting,
-            statusDetail = statusDetail,
-            previewAspectRatio = 16f / 11f,
-            onConnect = onConnect,
-            onRemove = onRemove
+        if (previewBitmap != null) {
+            Image(
+                bitmap = previewBitmap,
+                contentDescription = "${device.hostName} wallpaper",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            FallbackWallpaperBackdrop(chipName = device.chipName)
+        }
+
+        // Smooth bottom vignette so text is always crisp over any bright or dark wallpaper
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.28f),
+                        0.40f to Color.Transparent,
+                        0.72f to Color.Black.copy(alpha = 0.68f),
+                        1.0f to Color.Black.copy(alpha = 0.92f)
+                    )
+                )
         )
 
+        // Top overlay: status pill + remove button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isConnecting -> DeckColors.SignalRed
+                                liveOnLan -> DeckColors.SemanticPositive
+                                else -> DeckColors.InkPrimary
+                            }
+                        )
+                )
+                Text(
+                    text = when {
+                        isConnecting -> statusDetail ?: "Connecting…"
+                        liveOnLan -> "LAN LIVE"
+                        else -> "USB → LAN"
+                    },
+                    color = DeckColors.InkPrimary,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp
+                    )
+                )
+            }
+
+            if (!isConnecting) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.54f))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "×",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+
+        // Bottom overlay: Mac host identity + chip/IP
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(DeckColors.SurfaceRecessed)
-                .border(1.dp, DeckColors.Hairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            ConnectionSpecRow(
-                label = "Connection order",
-                value = "USB first, then LAN",
-                showDivider = true
+            Text(
+                text = device.hostName,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 22.sp,
+                letterSpacing = (-0.4).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            ConnectionSpecRow(
-                label = "LAN address",
-                value = resolvedLan?.let { "${it.host}:${it.port}" } ?: "Saved after next connect",
-                valueAccent = if (liveOnLan) DeckColors.SemanticPositive else DeckColors.InkSecondary,
-                showDivider = true
-            )
-            ConnectionSpecRow(
-                label = "Last active app",
-                value = device.lastActiveApp ?: "Ready to resume",
-                showDivider = true
-            )
-            ConnectionSpecRow(
-                label = "Last connected",
-                value = formatRelativeTime(device.lastConnectedAtMs),
-                showDivider = false
+            val meta = buildList {
+                add(device.chipName)
+                resolvedLanHost?.let { add(it) }
+            }.joinToString(" · ")
+            Text(
+                text = meta,
+                color = DeckColors.InkPrimary.copy(alpha = 0.78f),
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-
-        Spacer(modifier = Modifier.weight(1f))
     }
 }
 
 /**
- * Parsec / Moonlight-style host card displaying the real captured Mac desktop thumbnail,
- * unobtrusive translucent status badge, Mac name, and direct Deck / Screen connect triggers.
+ * Asymmetric 2-column Bento launch console:
+ * 01 tall stark-white Connect (Deck) pad on the left,
+ * 02 Screen (120Hz) and 03 Apps (Last active app) stacked on the right.
  */
 @Composable
-private fun HostPreviewCard(
+private fun BentoLaunchGrid(
     device: SavedMacDevice,
-    discoveredMacs: List<DiscoveredMac>,
     isConnecting: Boolean,
     statusDetail: String?,
-    previewAspectRatio: Float,
-    onConnect: (DeckWorkspaceMode) -> Unit,
-    onRemove: () -> Unit
+    onConnectMode: (DeckWorkspaceMode) -> Unit
 ) {
-    val liveOnLan = remember(device, discoveredMacs) {
-        SavedDeviceRegistry.isLiveOnLan(device, discoveredMacs)
-    }
-    val resolvedLan = remember(device, discoveredMacs) {
-        SavedDeviceRegistry.resolveLanCandidate(device, discoveredMacs)
-    }
-    val previewBitmap = remember(device.thumbnailPath, device.thumbnailUpdatedAtMs) {
-        loadHostThumbnail(device.thumbnailPath)
-    }
-
-    val cardShape = RoundedCornerShape(16.dp)
-    val borderColor = if (isConnecting) DeckColors.SignalRed else DeckColors.HairlineStrong
-
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, borderColor, cardShape)
+            .height(174.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Real Mac desktop preview surface (tap anywhere to connect)
-        Box(
+        // 01 Tall Primary Launch Keycap (Deck)
+        val primaryShape = RoundedCornerShape(16.dp)
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(previewAspectRatio)
-                .clickable(enabled = !isConnecting) { onConnect(DeckWorkspaceMode.DECK) }
-        ) {
-            if (previewBitmap != null) {
-                Image(
-                    bitmap = previewBitmap,
-                    contentDescription = "${device.hostName} desktop preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                .weight(1.12f)
+                .fillMaxHeight()
+                .clip(primaryShape)
+                .background(if (isConnecting) DeckColors.SurfaceRaised else DeckColors.SurfaceInverted)
+                .border(
+                    width = 1.dp,
+                    color = if (isConnecting) DeckColors.SignalRed else Color.Transparent,
+                    shape = primaryShape
                 )
-            } else {
-                FallbackDesktopBackdrop(chipName = device.chipName)
-            }
-
-            // Subtle dark scrim at bottom so typography always has high contrast over any wallpaper
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.28f),
-                            0.42f to Color.Transparent,
-                            0.74f to Color.Black.copy(alpha = 0.72f),
-                            1.0f to DeckColors.SurfaceRecessed
-                        )
-                    )
-            )
-
-            // Top overlay: live availability + forget button
+                .clickable(enabled = !isConnecting) { onConnectMode(DeckWorkspaceMode.DECK) }
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isConnecting -> DeckColors.SignalRed
-                                    liveOnLan -> DeckColors.SemanticPositive
-                                    else -> DeckColors.InkSecondary
-                                }
-                            )
+                Text(
+                    text = "01",
+                    color = DeckColors.SignalRed,
+                    style = TextStyle(
+                        fontFamily = DeckFonts.Mono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp
                     )
+                )
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = DeckColors.SignalRed,
+                        trackColor = DeckColors.Hairline
+                    )
+                } else {
                     Text(
-                        text = when {
-                            isConnecting -> statusDetail ?: "Connecting…"
-                            liveOnLan -> "Online · LAN"
-                            else -> "USB · LAN"
-                        },
-                        color = DeckColors.InkPrimary,
-                        style = TextStyle(
-                            fontFamily = DeckFonts.Mono,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        text = "↗",
+                        color = DeckColors.Canvas.copy(alpha = 0.65f),
+                        fontFamily = DeckFonts.Mono,
+                        fontSize = 15.sp
                     )
-                }
-
-                if (!isConnecting) {
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.56f))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .clickable(onClick = onRemove),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "×",
-                            color = DeckColors.InkPrimary,
-                            fontFamily = DeckFonts.Mono,
-                            fontSize = 14.sp
-                        )
-                    }
                 }
             }
 
-            // Bottom overlay: Mac host name + silicon + IP
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = device.hostName,
-                    color = DeckColors.InkPrimary,
+                    text = if (isConnecting) "Linking" else "Connect",
+                    color = if (isConnecting) DeckColors.InkPrimary else DeckColors.Canvas,
                     fontFamily = DeckFonts.Interface,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 20.sp,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.4).sp
                 )
-                val subtitle = buildList {
-                    add(device.chipName)
-                    resolvedLan?.host?.let { add(it) }
-                    if (previewBitmap == null) add("Preview loads on connect")
-                }.joinToString(" · ")
                 Text(
-                    text = subtitle,
-                    color = DeckColors.InkSecondary,
+                    text = if (isConnecting) {
+                        statusDetail ?: "USB → LAN"
+                    } else {
+                        "DECK · USB FIRST"
+                    },
+                    color = if (isConnecting) DeckColors.InkSecondary else DeckColors.Canvas.copy(alpha = 0.62f),
                     style = TextStyle(
                         fontFamily = DeckFonts.Mono,
-                        fontSize = 11.5.sp,
-                        fontFeatureSettings = "tnum"
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -406,145 +457,193 @@ private fun HostPreviewCard(
             }
         }
 
-        // Clean integrated action bar
-        Box(
+        // Right Column: 02 Screen + 03 Apps
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(DeckColors.Hairline)
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .weight(1f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1.45f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isConnecting) DeckColors.SurfaceRaised else DeckColors.SurfaceInverted)
-                    .clickable(enabled = !isConnecting) { onConnect(DeckWorkspaceMode.DECK) },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (isConnecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = DeckColors.SignalRed,
-                            trackColor = DeckColors.Hairline
-                        )
-                    }
-                    Text(
-                        text = if (isConnecting) "Connecting…" else "Connect",
-                        color = if (isConnecting) DeckColors.InkPrimary else DeckColors.Canvas,
-                        fontFamily = DeckFonts.Interface,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(DeckColors.Surface)
-                    .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !isConnecting) { onConnect(DeckWorkspaceMode.SCREEN) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Open Screen",
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.5.sp
-                )
-            }
+            BentoSecondaryTile(
+                code = "02",
+                title = "Screen",
+                subtitle = "120HZ REMOTE",
+                accentDot = true,
+                enabled = !isConnecting,
+                onClick = { onConnectMode(DeckWorkspaceMode.SCREEN) },
+                modifier = Modifier.weight(1f)
+            )
+            BentoSecondaryTile(
+                code = "03",
+                title = "Apps",
+                subtitle = device.lastActiveApp?.uppercase()?.take(14) ?: "LAUNCHPAD",
+                accentDot = false,
+                enabled = !isConnecting,
+                onClick = { onConnectMode(DeckWorkspaceMode.APPS) },
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
 
 @Composable
-private fun FallbackDesktopBackdrop(chipName: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF17181E), Color(0xFF0E0F14), Color(0xFF09090C))
-                )
-            )
-            .dotMatrixBackdrop(spacing = 14.dp, dotRadius = 0.85.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = chipName.replace("Apple ", "", ignoreCase = true),
-            color = DeckColors.InkMuted.copy(alpha = 0.6f),
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                letterSpacing = 1.2.sp
-            )
-        )
-    }
-}
-
-@Composable
-private fun ConnectionSpecRow(
-    label: String,
-    value: String,
-    valueAccent: Color = DeckColors.InkPrimary,
-    showDivider: Boolean
+private fun BentoSecondaryTile(
+    code: String,
+    title: String,
+    subtitle: String,
+    accentDot: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = label,
+                text = code,
                 color = DeckColors.InkMuted,
-                fontFamily = DeckFonts.Interface,
-                fontSize = 13.sp
-            )
-            Text(
-                text = value,
-                color = valueAccent,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum"
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp
+                )
+            )
+            if (accentDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
+                )
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                letterSpacing = (-0.2).sp
+            )
+            Text(
+                text = subtitle,
+                color = DeckColors.InkMuted,
+                style = TextStyle(
+                    fontFamily = DeckFonts.Mono,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.4.sp
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (showDivider) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(DeckColors.Hairline)
-            )
-        }
+    }
+}
+
+/**
+ * Compact 3-cell hardware instrument bar (replaces the boring 4-row Settings table).
+ */
+@Composable
+private fun HardwareTelemetryStrip(
+    batteryPct: Int?,
+    liveOnLan: Boolean,
+    lastConnectedAtMs: Long
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(shape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, shape),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TelemetryStripCell(
+            label = "BATTERY",
+            value = batteryPct?.let { "$it%" } ?: "--",
+            valueColor = DeckColors.InkPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(28.dp)
+                .background(DeckColors.Hairline)
+        )
+        TelemetryStripCell(
+            label = "ROUTE",
+            value = if (liveOnLan) "LAN LIVE" else "USB → LAN",
+            valueColor = if (liveOnLan) DeckColors.SemanticPositive else DeckColors.InkPrimary,
+            modifier = Modifier.weight(1.15f)
+        )
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(28.dp)
+                .background(DeckColors.Hairline)
+        )
+        TelemetryStripCell(
+            label = "LAST USED",
+            value = formatRelativeTime(lastConnectedAtMs),
+            valueColor = DeckColors.InkSecondary,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
 @Composable
-private fun NearbyHostRow(
+private fun TelemetryStripCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            color = DeckColors.InkMuted,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontSize = 9.sp,
+                letterSpacing = 0.6.sp
+            )
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun NearbyMacStrip(
     mac: DiscoveredMac,
     onClick: () -> Unit
 ) {
@@ -556,48 +655,62 @@ private fun NearbyHostRow(
             .background(DeckColors.SurfaceRecessed)
             .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(DeckColors.SemanticPositive)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = mac.name,
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${mac.host}:${mac.port}",
-                    color = DeckColors.InkMuted,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontSize = 11.sp,
-                        fontFeatureSettings = "tnum"
-                    )
-                )
-            }
+            Text(
+                text = "Found ${mac.name}",
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Text(
-            text = "Pair",
-            color = DeckColors.InkPrimary,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = FontWeight.Medium,
-            fontSize = 13.sp
+            text = "PAIR",
+            color = DeckColors.SignalRed,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp
+            )
+        )
+    }
+}
+
+@Composable
+private fun FallbackWallpaperBackdrop(chipName: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF1F222C), Color(0xFF12131A), Color(0xFF09090D))
+                )
+            )
+            .dotMatrixBackdrop(spacing = 12.dp, dotRadius = 0.85.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        DotMatrixText(
+            text = chipName.replace("Apple ", "", ignoreCase = true).take(8),
+            dotSize = 2.8.dp,
+            dotGap = 1.4.dp,
+            litColor = DeckColors.InkPrimary.copy(alpha = 0.65f),
+            unlitColor = DeckColors.DotDim.copy(alpha = 0.45f)
         )
     }
 }
@@ -614,37 +727,34 @@ private fun EmptyHostsView(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Add your Mac",
+            text = "Pair your Mac",
             color = DeckColors.InkPrimary,
             fontFamily = DeckFonts.Interface,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 24.sp,
-            letterSpacing = (-0.4).sp
+            fontSize = 26.sp,
+            letterSpacing = (-0.5).sp
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Pair once with the 6-digit PIN from PhoneDeck in your Mac menu bar. After that, your Mac appears here with a live desktop preview and connects over USB first, then LAN.",
+            text = "Pair once with the 6-digit PIN from PhoneDeck in your Mac menu bar. After that, tap your Mac to connect over USB first with automatic LAN fallback.",
             color = DeckColors.InkSecondary,
             fontFamily = DeckFonts.Interface,
             fontSize = 14.sp,
             lineHeight = 20.sp
         )
-
         if (nearbyUnsaved.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(20.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                nearbyUnsaved.forEach { mac ->
-                    NearbyHostRow(mac = mac, onClick = { onPairNearbyMac(mac) })
-                }
-            }
+            Spacer(modifier = Modifier.height(18.dp))
+            NearbyMacStrip(
+                mac = nearbyUnsaved.first(),
+                onClick = { onPairNearbyMac(nearbyUnsaved.first()) }
+            )
         }
-
         Spacer(modifier = Modifier.height(22.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .height(52.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(DeckColors.SurfaceInverted)
                 .clickable(onClick = onOpenManualPairing),
             contentAlignment = Alignment.Center
@@ -654,16 +764,14 @@ private fun EmptyHostsView(
                 color = DeckColors.Canvas,
                 fontFamily = DeckFonts.Interface,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
+                fontSize = 15.sp
             )
         }
     }
 }
 
 @Composable
-private fun LauncherFooterBar(
-    onOpenManualPairing: () -> Unit
-) {
+private fun LauncherFooterBar(onOpenManualPairing: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -723,15 +831,15 @@ private fun loadHostThumbnail(path: String?): ImageBitmap? {
 }
 
 private fun formatRelativeTime(timestampMs: Long): String {
-    if (timestampMs <= 0L) return "Saved"
+    if (timestampMs <= 0L) return "SAVED"
     val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
     val minutes = TimeUnit.MILLISECONDS.toMinutes(diffMs)
     val hours = TimeUnit.MILLISECONDS.toHours(diffMs)
     val days = TimeUnit.MILLISECONDS.toDays(diffMs)
     return when {
-        minutes < 1 -> "Just now"
-        minutes < 60 -> "${minutes}m ago"
-        hours < 24 -> "${hours}h ago"
-        else -> "${days}d ago"
+        minutes < 1 -> "NOW"
+        minutes < 60 -> "${minutes}M AGO"
+        hours < 24 -> "${hours}H AGO"
+        else -> "${days}D AGO"
     }
 }
