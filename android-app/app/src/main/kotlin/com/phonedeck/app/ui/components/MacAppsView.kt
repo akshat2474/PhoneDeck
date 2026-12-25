@@ -9,20 +9,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -42,9 +48,182 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.phonedeck.app.data.protocol.MacAppItem
 import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
+
+/**
+ * Compact 1-tap horizontal Mac Dock inside the Deck tab:
+ * shows real icons of currently running Mac apps (red dot under the frontmost app)
+ * plus a trailing "+" button to search and open any installed Mac app.
+ */
+@Composable
+fun RunningAppsDockBar(
+    apps: List<MacAppItem>,
+    activeBundleId: String,
+    onSwitchApp: (MacAppItem) -> Unit,
+    onOpenAllApps: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val runningApps = remember(apps, activeBundleId) {
+        val running = apps.filter { it.isRunning || it.bundleId.equals(activeBundleId, ignoreCase = true) }
+        if (running.isNotEmpty()) running else apps.take(6)
+    }
+
+    val barShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(barShape)
+            .background(DeckColors.SurfaceRecessed)
+            .border(1.dp, DeckColors.Hairline, barShape)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LazyRow(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(runningApps, key = { it.bundleId }) { app ->
+                val isFront = app.isFrontmost || app.bundleId.equals(activeBundleId, ignoreCase = true)
+                val itemShape = RoundedCornerShape(9.dp)
+                Column(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 38.dp)
+                        .clip(itemShape)
+                        .background(if (isFront) DeckColors.SurfaceRaised else DeckColors.Canvas.copy(alpha = 0.45f))
+                        .border(
+                            width = 1.dp,
+                            color = if (isFront) DeckColors.HairlineStrong else DeckColors.Hairline.copy(alpha = 0.65f),
+                            shape = itemShape
+                        )
+                        .clickable { onSwitchApp(app) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    MacAppIcon(
+                        bundleId = app.bundleId,
+                        appName = app.name,
+                        iconBase64 = app.iconBase64,
+                        size = 24.dp
+                    )
+                    if (isFront) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(width = 10.dp, height = 2.dp)
+                                .clip(CircleShape)
+                                .background(DeckColors.SignalRed)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Trailing "+" button to open any installed Mac app
+        val addShape = RoundedCornerShape(9.dp)
+        Box(
+            modifier = Modifier
+                .size(width = 38.dp, height = 38.dp)
+                .clip(addShape)
+                .background(DeckColors.Surface)
+                .border(1.dp, DeckColors.HairlineStrong, addShape)
+                .clickable(onClick = onOpenAllApps),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Open Mac app",
+                tint = DeckColors.InkPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Full searchable Mac App Switcher & Launcher sheet presented directly over the Deck tab.
+ */
+@Composable
+fun MacAppsLauncherDialog(
+    apps: List<MacAppItem>,
+    onRefresh: () -> Unit,
+    onLaunchApp: (MacAppItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val shape = RoundedCornerShape(18.dp)
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .imePadding()
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.78f)
+                .clip(shape)
+                .background(DeckColors.Canvas)
+                .border(1.dp, DeckColors.HairlineStrong, shape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Mac Apps",
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        text = "Switch running apps or launch any installed app",
+                        color = DeckColors.InkMuted,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 11.5.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(DeckColors.Surface)
+                        .border(1.dp, DeckColors.Hairline, RoundedCornerShape(9.dp))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close apps launcher",
+                        tint = DeckColors.InkSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            MacAppsView(
+                apps = apps,
+                onRefresh = onRefresh,
+                onLaunchApp = onLaunchApp,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        }
+    }
+}
 
 /**
  * Nothing-styled Mac application launchpad with real cached macOS app icons,

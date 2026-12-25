@@ -37,6 +37,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,11 +81,12 @@ import com.phonedeck.app.ui.components.ConnectionLauncherView
 import com.phonedeck.app.ui.components.DotMatrixText
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppIcon
-import com.phonedeck.app.ui.components.MacAppsView
+import com.phonedeck.app.ui.components.MacAppsLauncherDialog
 import com.phonedeck.app.ui.components.MacControlDeckView
 import com.phonedeck.app.ui.components.MacScreenView
 import com.phonedeck.app.ui.components.MacTerminalDialog
 import com.phonedeck.app.ui.components.PairingOverlay
+import com.phonedeck.app.ui.components.RunningAppsDockBar
 import com.phonedeck.app.ui.components.SpotlightCommandDialog
 import com.phonedeck.app.ui.components.TactileKeycap
 import com.phonedeck.app.ui.components.dotMatrixBackdrop
@@ -108,6 +112,7 @@ fun DeckRoute(
     var showPairingDialog by remember { mutableStateOf(false) }
     var pairingHostOverride by remember { mutableStateOf<String?>(null) }
     var pairingPortOverride by remember { mutableStateOf<Int?>(null) }
+    var showAppsDialog by remember { mutableStateOf(false) }
     var showSpotlightDialog by remember { mutableStateOf(false) }
     var showTerminalDialog by remember { mutableStateOf(false) }
 
@@ -147,6 +152,15 @@ fun DeckRoute(
             pairingHostOverride = session.host
             pairingPortOverride = session.port
             showPairingDialog = true
+        }
+    }
+
+    // If launched via the launcher's "03 Apps" Bento tile, open the Mac Apps sheet directly over Deck.
+    LaunchedEffect(session.workspaceMode, session.showDevicePicker) {
+        if (!session.showDevicePicker && session.workspaceMode == DeckWorkspaceMode.APPS) {
+            transport.setWorkspaceMode(DeckWorkspaceMode.DECK)
+            transport.queryMacApps()
+            showAppsDialog = true
         }
     }
 
@@ -230,6 +244,15 @@ fun DeckRoute(
             haptics.keyPress()
             transport.openDevicePicker()
         },
+        onOpenAppsLauncher = {
+            haptics.keyPress()
+            transport.queryMacApps()
+            showAppsDialog = true
+        },
+        onSwitchAppDirect = { app ->
+            haptics.keyPress()
+            transport.launchMacApp(bundleId = app.bundleId, name = app.name)
+        },
         onSelectBrowser = { browser -> transport.queryBrowserTabs(browser) },
         onFocusTab = { tab ->
             haptics.keyPress()
@@ -268,13 +291,20 @@ fun DeckRoute(
         },
         onAttachSurface = { surface -> transport.attachVideoSurface(surface) },
         onDetachSurface = { surface -> transport.detachVideoSurface(surface) },
-        onRemoteInput = { input -> transport.sendRemoteInput(input) },
-        onRefreshApps = { transport.queryMacApps() },
-        onLaunchApp = { app ->
-            haptics.keyPress()
-            transport.launchMacApp(bundleId = app.bundleId, name = app.name)
-            transport.setWorkspaceMode(DeckWorkspaceMode.DECK)
-        }
+        onRemoteInput = { input -> transport.sendRemoteInput(input) }
+        )
+    }
+
+    if (showAppsDialog) {
+        MacAppsLauncherDialog(
+            apps = session.macApps,
+            onRefresh = { transport.queryMacApps() },
+            onLaunchApp = { app ->
+                haptics.keyPress()
+                showAppsDialog = false
+                transport.launchMacApp(bundleId = app.bundleId, name = app.name)
+            },
+            onDismiss = { showAppsDialog = false }
         )
     }
 
@@ -367,6 +397,8 @@ fun DeckScreen(
     onGlobalAction: (actionId: String) -> Unit,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenAppsLauncher: () -> Unit,
+    onSwitchAppDirect: (MacAppItem) -> Unit,
     onSelectBrowser: (String) -> Unit,
     onFocusTab: (BrowserTabItem) -> Unit,
     onReloadTab: (BrowserTabItem) -> Unit,
@@ -380,9 +412,7 @@ fun DeckScreen(
     onLaunchAppInScreen: (MacAppItem) -> Unit,
     onAttachSurface: (Surface) -> Unit,
     onDetachSurface: (Surface) -> Unit,
-    onRemoteInput: (RemoteInputPayload) -> Unit,
-    onRefreshApps: () -> Unit,
-    onLaunchApp: (MacAppItem) -> Unit
+    onRemoteInput: (RemoteInputPayload) -> Unit
 ) {
     val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN
     val deckPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
@@ -436,66 +466,57 @@ fun DeckScreen(
                 PortraitConsoleHeader(
                     session = session,
                     onSelectMode = onSelectMode,
-                    onOpenPairing = onOpenPairing
+                    onOpenPairing = onOpenPairing,
+                    onOpenAppsLauncher = onOpenAppsLauncher
                 )
 
-                when (session.workspaceMode) {
-                    DeckWorkspaceMode.DECK -> {
-                        BtopTelemetryCockpit(
-                            telemetryFlow = telemetryFlow,
-                            chipName = session.chipName,
-                            compact = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        DeckPageToggleBar(
-                            selectedPage = deckPagerState.currentPage,
-                            activeAppName = session.activeAppName,
-                            onSelectPage = { page ->
-                                pagerScope.launch { deckPagerState.animateScrollToPage(page) }
-                            }
-                        )
-                        HorizontalPager(
-                            state = deckPagerState,
-                            pageSpacing = 12.dp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                        ) { page ->
-                            if (page == 0) {
-                                MacControlDeckView(
-                                    controlState = session.systemControl,
-                                    onSystemControl = onSystemControl,
-                                    onOpenSpotlight = onOpenSpotlight,
-                                    onOpenTerminal = onOpenTerminal,
-                                    onStartVoiceType = onStartVoiceType,
-                                    onGlobalAction = onGlobalAction,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                MorphingKeycapGrid(
-                                    profile = session.activeProfile,
-                                    columns = 2,
-                                    feedbackMap = session.actionFeedback,
-                                    onKeyPressDown = onKeyPressDown,
-                                    onInvokeAction = onInvokeAction,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
+                BtopTelemetryCockpit(
+                    telemetryFlow = telemetryFlow,
+                    chipName = session.chipName,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                RunningAppsDockBar(
+                    apps = session.macApps,
+                    activeBundleId = session.activeBundleId,
+                    onSwitchApp = onSwitchAppDirect,
+                    onOpenAllApps = onOpenAppsLauncher,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DeckPageToggleBar(
+                    selectedPage = deckPagerState.currentPage,
+                    activeAppName = session.activeAppName,
+                    onSelectPage = { page ->
+                        pagerScope.launch { deckPagerState.animateScrollToPage(page) }
                     }
-
-                    DeckWorkspaceMode.APPS -> {
-                        MacAppsView(
-                            apps = session.macApps,
-                            onRefresh = onRefreshApps,
-                            onLaunchApp = onLaunchApp,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
+                )
+                HorizontalPager(
+                    state = deckPagerState,
+                    pageSpacing = 12.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) { page ->
+                    if (page == 0) {
+                        MacControlDeckView(
+                            controlState = session.systemControl,
+                            onSystemControl = onSystemControl,
+                            onOpenSpotlight = onOpenSpotlight,
+                            onOpenTerminal = onOpenTerminal,
+                            onStartVoiceType = onStartVoiceType,
+                            onGlobalAction = onGlobalAction,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        MorphingKeycapGrid(
+                            profile = session.activeProfile,
+                            columns = 2,
+                            feedbackMap = session.actionFeedback,
+                            onKeyPressDown = onKeyPressDown,
+                            onInvokeAction = onInvokeAction,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
-
-                    DeckWorkspaceMode.SCREEN -> Unit
                 }
             }
         }
@@ -515,7 +536,8 @@ fun DeckScreen(
 private fun PortraitConsoleHeader(
     session: DeckSessionState,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
-    onOpenPairing: () -> Unit
+    onOpenPairing: () -> Unit,
+    onOpenAppsLauncher: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -523,7 +545,11 @@ private fun PortraitConsoleHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HeaderTitleBlock(session = session, modifier = Modifier.weight(1f))
+            HeaderTitleBlock(
+                session = session,
+                onClick = onOpenAppsLauncher,
+                modifier = Modifier.weight(1f)
+            )
             Spacer(modifier = Modifier.width(8.dp))
             ConnectionReadout(session = session, onClick = onOpenPairing)
         }
@@ -644,7 +670,11 @@ private fun SleepStandbyVeil() {
 }
 
 @Composable
-private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Modifier) {
+private fun HeaderTitleBlock(
+    session: DeckSessionState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val activeIcon = remember(session.activeBundleId, session.macApps) {
         session.macApps.firstOrNull {
             it.bundleId.equals(session.activeBundleId, ignoreCase = true)
@@ -654,6 +684,9 @@ private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Mod
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
     ) {
         MacAppIcon(
             bundleId = session.activeBundleId.ifBlank { session.activeAppName },
@@ -662,16 +695,28 @@ private fun HeaderTitleBlock(session: DeckSessionState, modifier: Modifier = Mod
             size = 24.dp
         )
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = session.activeAppName,
-                color = DeckColors.InkPrimary,
-                fontFamily = DeckFonts.Interface,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
-                letterSpacing = (-0.3).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = session.activeAppName,
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.3).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Switch or open Mac app",
+                    tint = DeckColors.InkMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             if (!session.toastMessage.isNullOrBlank()) {
                 Text(
                     text = session.toastMessage,
@@ -702,14 +747,11 @@ private fun HeaderNavTabs(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        QuietNavTab("Deck", activeMode == DeckWorkspaceMode.DECK, Modifier.weight(1f)) {
+        QuietNavTab("Deck", activeMode != DeckWorkspaceMode.SCREEN, Modifier.weight(1f)) {
             onSelectMode(DeckWorkspaceMode.DECK)
         }
         QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN, Modifier.weight(1f)) {
             onSelectMode(DeckWorkspaceMode.SCREEN)
-        }
-        QuietNavTab("Apps", activeMode == DeckWorkspaceMode.APPS, Modifier.weight(1f)) {
-            onSelectMode(DeckWorkspaceMode.APPS)
         }
     }
 }
@@ -886,6 +928,8 @@ fun DeckScreenPortraitPreview() {
             onGlobalAction = {},
             onSelectMode = {},
             onOpenPairing = {},
+            onOpenAppsLauncher = {},
+            onSwitchAppDirect = {},
             onSelectBrowser = {},
             onFocusTab = {},
             onReloadTab = {},
@@ -899,9 +943,7 @@ fun DeckScreenPortraitPreview() {
             onLaunchAppInScreen = {},
             onAttachSurface = {},
             onDetachSurface = {},
-            onRemoteInput = {},
-            onRefreshApps = {},
-            onLaunchApp = {}
+            onRemoteInput = {}
         )
     }
 }
