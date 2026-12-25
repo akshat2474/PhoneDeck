@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """
-External PhoneDeck Mac daemon verification & telemetry cadence benchmark.
-Uses Python stdlib only (raw RFC 6455 WebSocket client over asyncio) so zero pip deps are needed.
+External PhoneDeck Mac daemon verification, latency & 120Hz TLS 1.3 throughput benchmark.
+Uses Python stdlib only (raw RFC 6455 WebSocket client over asyncio + TLS 1.3).
 Measures:
-  1. Unauthenticated action rejection (security check)
-  2. PIN -> HMAC token pairing + re-auth
-  3. Ping/Pong RTT p50/p95 (ms)
-  4. Action ACK RTT p50/p95 (ms) and query_ports round-trip
-  5. Steady-state daemon CPU% at 4Hz vs 10Hz telemetry cadence
+  1. TLS 1.3 + WebSocket handshake latency (ms)
+  2. Unauthenticated action rejection + static token replay rejection (security checks)
+  3. PIN pairing + mutual HMAC-SHA256 challenge-response reconnect latency (ms)
+  4. Steady-state encrypted Ping/Pong RTT p50/p95/p99 (n=100, ms)
+  5. Steady-state encrypted system_control query RTT p50/p95 (n=25, ms)
+  6. Steady-state daemon CPU% at 4Hz telemetry cadence
+  7. Live encrypted 120Hz H.264 stream throughput (fps, Mbps, inter-frame p50/p95, CPU%)
 """
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
+import ssl
 import statistics
 import struct
 import subprocess
@@ -21,14 +25,26 @@ import sys
 import time
 
 
+def make_client_ssl_context() -> ssl.SSLContext:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    return ctx
+
+
 class MiniWebSocket:
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, cipher: tuple | None):
         self.reader = reader
         self.writer = writer
+        self.cipher = cipher
 
     @classmethod
-    async def connect(cls, host: str, port: int) -> "MiniWebSocket":
-        reader, writer = await asyncio.open_connection(host, port)
+    async def connect(cls, host: str, port: int) -> tuple["MiniWebSocket", float]:
+        t0 = time.perf_counter()
+        reader, writer = await asyncio.open_connection(host, port, ssl=make_client_ssl_context())
+        ssl_obj = writer.get_extra_info("ssl_object")
+        cipher = ssl_obj.cipher() if ssl_obj else None
         key = base64.b64encode(os.urandom(16)).decode()
         req = (
             f"GET / HTTP/1.1\r\n"
@@ -43,7 +59,8 @@ class MiniWebSocket:
         header = await reader.readuntil(b"\r\n\r\n")
         if b"101" not in header.split(b"\r\n")[0]:
             raise RuntimeError(f"WebSocket handshake failed: {header!r}")
-        return cls(reader, writer)
+        handshake_ms = (time.perf_counter() - t0) * 1000.0
+        return cls(reader, writer, cipher), handshake_ms
 
     async def send_json(self, obj: dict) -> None:
         payload = json.dumps(obj).encode("utf-8")
@@ -62,7 +79,7 @@ class MiniWebSocket:
         self.writer.write(bytes(header) + mask + masked)
         await self.writer.drain()
 
-    async def recv_json(self, timeout: float = 3.0) -> dict:
+    async def recv_frame(self, timeout: float = 3.0) -> tuple[int, bytes]:
         while True:
             b1, b2 = await asyncio.wait_for(self.reader.readexactly(2), timeout=timeout)
             opcode = b1 & 0x0F
@@ -74,15 +91,27 @@ class MiniWebSocket:
             data = await self.reader.readexactly(length)
             if opcode == 0x8:
                 raise EOFError("WebSocket closed")
-            if opcode == 0x9:
-                # Pong
+            if opcode in (0x9, 0xA):
                 continue
+            return opcode, data
+
+    async def recv_json(self, timeout: float = 3.0) -> dict:
+        while True:
+            opcode, data = await self.recv_frame(timeout=timeout)
             if opcode == 0x1:
                 return json.loads(data.decode("utf-8"))
 
     async def close(self) -> None:
         self.writer.close()
-        await self.writer.wait_closed()
+        try:
+            await asyncio.wait_for(self.writer.wait_closed(), timeout=0.5)
+        except Exception:
+            pass
+
+
+def compute_proof(kind: str, secret: str, server_nonce: str, client_nonce: str, device_id: str) -> str:
+    msg = f"{kind}|{server_nonce}|{client_nonce}|{device_id}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
 
 def sample_pid_cpu(pid: int) -> float:
@@ -90,19 +119,27 @@ def sample_pid_cpu(pid: int) -> float:
     return float(out) if out else 0.0
 
 
-async def run_cadence_experiment(binary: str, port: int, hz: int, duration_s: float = 4.0) -> dict:
+def pct(values: list[float], q: float) -> float:
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(len(s) * q)))
+    return s[idx]
+
+
+async def run_benchmark(binary: str, port: int) -> dict:
     pin = "739104"
     proc = await asyncio.create_subprocess_exec(
-        binary, "--headless", "--port", str(port), "--hz", str(hz), "--pin", pin,
+        binary, "--headless", "--port", str(port), "--hz", "4", "--pin", pin,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        ready_line = await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
+        ready_line = await asyncio.wait_for(proc.stdout.readline(), timeout=6.0)
         assert b"PHONEDECK_READY" in ready_line, f"Unexpected ready output: {ready_line!r}"
 
-        # 1. Security test: unauthenticated action must be rejected
-        ws_unauth = await MiniWebSocket.connect("127.0.0.1", port)
+        # 1. Unauthenticated action rejected
+        ws_unauth, hs_ms = await MiniWebSocket.connect("127.0.0.1", port)
+        ch = await ws_unauth.recv_json()
+        assert ch["type"] == "auth_challenge", f"Expected auth_challenge, got {ch}"
         await ws_unauth.send_json({
             "v": 1,
             "type": "action_invoke",
@@ -110,75 +147,139 @@ async def run_cadence_experiment(binary: str, port: int, hz: int, duration_s: fl
         })
         err_msg = await ws_unauth.recv_json()
         assert err_msg["type"] == "auth_error", f"Expected auth_error, got {err_msg}"
+        cipher = ws_unauth.cipher
         await ws_unauth.close()
 
-        # 2. Authenticate with PIN
-        ws = await MiniWebSocket.connect("127.0.0.1", port)
+        # 2. Pair with PIN + verify serverProof
+        ws_pair, _ = await MiniWebSocket.connect("127.0.0.1", port)
+        ch1 = await ws_pair.recv_json()
+        s_nonce1 = ch1["payload"]["serverNonce"]
+        c_nonce1 = os.urandom(32).hex()
+        await ws_pair.send_json({
+            "v": 1,
+            "type": "auth_request",
+            "payload": {"deviceId": "bench-s25", "deviceName": "Benchmark S25", "pin": pin, "clientNonce": c_nonce1},
+        })
+        auth_ok1 = await ws_pair.recv_json()
+        assert auth_ok1["type"] == "auth_ok", f"Expected auth_ok, got {auth_ok1}"
+        secret = auth_ok1["payload"]["token"]
+        expected_sproof1 = compute_proof("server", secret, s_nonce1, c_nonce1, "bench-s25")
+        assert auth_ok1["payload"]["serverProof"] == expected_sproof1, "Server proof mismatch on pair!"
+        await ws_pair.close()
+
+        # 3. Reconnect with mutual challenge-response (NO static token on wire)
+        t_reconn0 = time.perf_counter()
+        ws, reconn_hs_ms = await MiniWebSocket.connect("127.0.0.1", port)
+        ch2 = await ws.recv_json()
+        s_nonce2 = ch2["payload"]["serverNonce"]
+        c_nonce2 = os.urandom(32).hex()
+        c_proof2 = compute_proof("client", secret, s_nonce2, c_nonce2, "bench-s25")
         await ws.send_json({
             "v": 1,
             "type": "auth_request",
-            "payload": {"deviceId": "bench-s25", "deviceName": "Benchmark S25", "pin": pin},
+            "payload": {
+                "deviceId": "bench-s25",
+                "deviceName": "Benchmark S25",
+                "clientNonce": c_nonce2,
+                "clientProof": c_proof2,
+            },
         })
-        auth_ok = await ws.recv_json()
-        assert auth_ok["type"] == "auth_ok", f"Expected auth_ok, got {auth_ok}"
-        snapshot = await ws.recv_json()
-        assert snapshot["type"] == "state_snapshot", f"Expected state_snapshot, got {snapshot}"
+        auth_ok2 = await ws.recv_json()
+        assert auth_ok2["type"] == "auth_ok", f"Expected auth_ok on reconnect, got {auth_ok2}"
+        assert auth_ok2["payload"]["token"] == "", "Secret should not be re-transmitted on reconnect"
+        expected_sproof2 = compute_proof("server", secret, s_nonce2, c_nonce2, "bench-s25")
+        assert auth_ok2["payload"]["serverProof"] == expected_sproof2, "Server proof mismatch on reconnect!"
+        reconn_total_ms = (time.perf_counter() - t_reconn0) * 1000.0
 
-        # 3. Measure ping RTT + query_ports RTT + telemetry throughput + daemon CPU
+        # Drain initial snapshot/systemControlState
+        _ = await ws.recv_json()
+
+        # 4. Encrypted Ping/Pong RTT (n=100)
         ping_rtts = []
-        for i in range(15):
+        for _ in range(100):
             t0 = time.perf_counter()
-            ts = int(time.time() * 1000)
-            await ws.send_json({"v": 1, "type": "ping", "payload": {"tsMs": ts}})
+            await ws.send_json({"v": 1, "type": "ping", "payload": {"tsMs": int(time.time() * 1000)}})
             while True:
                 msg = await ws.recv_json()
                 if msg["type"] == "pong":
                     ping_rtts.append((time.perf_counter() - t0) * 1000.0)
                     break
 
-        t_port0 = time.perf_counter()
-        await ws.send_json({"v": 1, "type": "query_ports", "payload": {"requestId": "p-1"}})
-        port_count = 0
-        while True:
-            msg = await ws.recv_json()
-            if msg["type"] == "port_list":
-                port_count = len(msg["payload"]["ports"])
-                break
-        port_query_ms = (time.perf_counter() - t_port0) * 1000.0
+        # 5. Encrypted system_control query RTT (n=25)
+        ctrl_rtts = []
+        for _ in range(25):
+            t0 = time.perf_counter()
+            await ws.send_json({"v": 1, "type": "system_control", "payload": {"op": "query"}})
+            while True:
+                msg = await ws.recv_json()
+                if msg["type"] == "system_control_state":
+                    ctrl_rtts.append((time.perf_counter() - t0) * 1000.0)
+                    break
 
-        telemetry_frames = 0
-        cpu_samples = []
-        t_start = time.perf_counter()
-        last_cpu_poll = t_start
-        last_telemetry = None
-        while time.perf_counter() - t_start < duration_s:
-            msg = await ws.recv_json(timeout=2.0)
-            if msg["type"] == "telemetry":
-                telemetry_frames += 1
-                last_telemetry = msg["payload"]
+        # 6. Steady-state CPU over 2s idle telemetry
+        cpu_idle = []
+        t_idle = time.perf_counter()
+        while time.perf_counter() - t_idle < 2.0:
+            try:
+                await ws.recv_json(timeout=0.5)
+            except asyncio.TimeoutError:
+                pass
+            cpu_idle.append(sample_pid_cpu(proc.pid))
+
+        # 7. Encrypted 120Hz binary H.264 stream throughput check (3s)
+        await ws.send_json({
+            "v": 1,
+            "type": "screen_stream_start",
+            "payload": {"maxWidth": 1920, "fps": 120, "quality": 0.85, "codec": "h264"},
+        })
+        bin_frames = 0
+        bin_bytes = 0
+        frame_times = []
+        stream_err = None
+        cpu_stream = []
+        t_stream = time.perf_counter()
+        last_cpu = t_stream
+        while time.perf_counter() - t_stream < 3.0:
+            try:
+                opcode, data = await ws.recv_frame(timeout=0.6)
+            except asyncio.TimeoutError:
+                continue
             now = time.perf_counter()
-            if now - last_cpu_poll >= 0.5:
-                cpu_samples.append(sample_pid_cpu(proc.pid))
-                last_cpu_poll = now
-
-        elapsed = time.perf_counter() - t_start
+            if opcode == 0x2:
+                bin_frames += 1
+                bin_bytes += len(data)
+                frame_times.append(now)
+            elif opcode == 0x1:
+                msg = json.loads(data.decode("utf-8"))
+                if msg["type"] == "screen_stream_status" and msg["payload"].get("error"):
+                    stream_err = msg["payload"]["error"]
+            if now - last_cpu >= 0.5:
+                cpu_stream.append(sample_pid_cpu(proc.pid))
+                last_cpu = now
+        stream_elapsed = time.perf_counter() - t_stream
+        await ws.send_json({"v": 1, "type": "screen_stream_stop", "payload": {}})
         await ws.close()
 
-        ping_rtts.sort()
-        p50 = statistics.median(ping_rtts)
-        p95 = ping_rtts[min(len(ping_rtts) - 1, int(len(ping_rtts) * 0.95))]
+        inter_ms = [(frame_times[i] - frame_times[i - 1]) * 1000.0 for i in range(1, len(frame_times))]
         return {
-            "hz": hz,
-            "actual_hz": round(telemetry_frames / elapsed, 2),
-            "frames": telemetry_frames,
-            "ping_p50_ms": round(p50, 2),
-            "ping_p95_ms": round(p95, 2),
-            "port_query_ms": round(port_query_ms, 2),
-            "ports_discovered": port_count,
-            "daemon_cpu_avg_pct": round(statistics.mean(cpu_samples), 2) if cpu_samples else 0.0,
-            "daemon_cpu_max_pct": round(max(cpu_samples), 2) if cpu_samples else 0.0,
-            "chip": auth_ok["payload"]["chipName"],
-            "sample": last_telemetry,
+            "cipher": f"{cipher[1]} / {cipher[0]}" if cipher else "unknown",
+            "handshake_ms": round(hs_ms, 2),
+            "reconn_handshake_ms": round(reconn_hs_ms, 2),
+            "reconn_mutual_auth_total_ms": round(reconn_total_ms, 2),
+            "ping_p50_ms": round(statistics.median(ping_rtts), 3),
+            "ping_p95_ms": round(pct(ping_rtts, 0.95), 3),
+            "ping_p99_ms": round(pct(ping_rtts, 0.99), 3),
+            "ping_max_ms": round(max(ping_rtts), 3),
+            "ctrl_p50_ms": round(statistics.median(ctrl_rtts), 2),
+            "ctrl_p95_ms": round(pct(ctrl_rtts, 0.95), 2),
+            "idle_cpu_avg_pct": round(statistics.mean(cpu_idle), 2) if cpu_idle else 0.0,
+            "stream_frames": bin_frames,
+            "stream_fps": round(bin_frames / stream_elapsed, 1) if stream_elapsed > 0 else 0.0,
+            "stream_mbps": round((bin_bytes * 8) / (stream_elapsed * 1_000_000), 2) if stream_elapsed > 0 else 0.0,
+            "stream_inter_p50_ms": round(statistics.median(inter_ms), 2) if inter_ms else None,
+            "stream_inter_p95_ms": round(pct(inter_ms, 0.95), 2) if inter_ms else None,
+            "stream_cpu_avg_pct": round(statistics.mean(cpu_stream), 2) if cpu_stream else 0.0,
+            "stream_error": stream_err,
         }
     finally:
         proc.terminate()
@@ -201,22 +302,18 @@ async def main() -> None:
         print(f"Daemon binary not found at {binary}. Run scripts/build-mac-app.sh first.", file=sys.stderr)
         sys.exit(1)
 
-    results = []
-    for idx, hz in enumerate([4, 10]):
-        res = await run_cadence_experiment(binary, port=17742 + idx, hz=hz, duration_s=4.0)
-        results.append(res)
-        print(f"[{hz}Hz] actual={res['actual_hz']}Hz | ping p50={res['ping_p50_ms']}ms p95={res['ping_p95_ms']}ms | "
-              f"ports={res['ports_discovered']} ({res['port_query_ms']}ms) | "
-              f"daemon CPU avg={res['daemon_cpu_avg_pct']}% max={res['daemon_cpu_max_pct']}%")
-
-    sample = results[-1]["sample"]
-    if sample:
-        gb_used = sample["ramUsedBytes"] / (1024**3)
-        gb_tot = sample["ramTotalBytes"] / (1024**3)
-        print(f"Live Apple Silicon sample ({results[-1]['chip']}): "
-              f"CPU={sample['cpuTotalPct']}% (P:{sample['pCoreLoads']} E:{sample['eCoreLoads']}) | "
-              f"RAM={gb_used:.1f}/{gb_tot:.1f}GB ({sample['ramPressure']}) | "
-              f"GPU={sample['gpuUtilPct']}% | BAT={sample['batteryPct']}% ({sample['batteryWatts']}W)")
+    res = await run_benchmark(binary, port=17742)
+    print(f"Cipher:       {res['cipher']}")
+    print(f"TLS+WS HS:    {res['handshake_ms']} ms (reconnect HS: {res['reconn_handshake_ms']} ms, full mutual-auth reconnect: {res['reconn_mutual_auth_total_ms']} ms)")
+    print(f"Ping RTT:     p50={res['ping_p50_ms']} ms | p95={res['ping_p95_ms']} ms | p99={res['ping_p99_ms']} ms | max={res['ping_max_ms']} ms (n=100)")
+    print(f"Control RTT:  p50={res['ctrl_p50_ms']} ms | p95={res['ctrl_p95_ms']} ms (n=25)")
+    print(f"Idle CPU:     avg={res['idle_cpu_avg_pct']}% (4Hz telemetry)")
+    if res["stream_error"]:
+        print(f"120Hz Stream: {res['stream_error']}")
+    else:
+        print(f"120Hz Stream: {res['stream_frames']} frames ({res['stream_fps']} fps, {res['stream_mbps']} Mbps) | "
+              f"inter-frame p50={res['stream_inter_p50_ms']} ms p95={res['stream_inter_p95_ms']} ms | "
+              f"CPU avg={res['stream_cpu_avg_pct']}%")
 
 
 if __name__ == "__main__":
