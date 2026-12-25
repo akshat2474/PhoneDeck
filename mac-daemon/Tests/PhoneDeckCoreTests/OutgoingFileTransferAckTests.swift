@@ -3,10 +3,10 @@ import XCTest
 @testable import PhoneDeckCore
 
 final class OutgoingFileTransferAckTests: XCTestCase {
-    private let windowSeq: UInt32 = 8
-    private let windowBytes: Int64 = 8 * 128 * 1024
-    private let halfSeq: UInt32 = 4
-    private let halfBytes: Int64 = 4 * 128 * 1024
+    private static let windowSeq: UInt32 = 8
+    private static let windowBytes: Int64 = 8 * 128 * 1024
+    private static let halfSeq: UInt32 = 4
+    private static let halfBytes: Int64 = 4 * 128 * 1024
 
     func testEarlyAckUnblocksWaitWithoutTimeout() async {
         let bridge = FileTransferBridge()
@@ -15,15 +15,15 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
 
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 1500
         )
         let elapsedMs = started.duration(to: .now).milliseconds
@@ -39,8 +39,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let waiter = Task {
             await bridge.waitForAck(
                 transferId: transferId,
-                minNextSeq: windowSeq,
-                minReceivedBytes: windowBytes,
+                minNextSeq: Self.windowSeq,
+                minReceivedBytes: Self.windowBytes,
                 timeoutMs: 1500
             )
             finished.set()
@@ -51,8 +51,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         await waiter.value
         XCTAssertTrue(finished.get())
@@ -67,8 +67,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let waiter = Task {
             await bridge.waitForAck(
                 transferId: transferId,
-                minNextSeq: windowSeq,
-                minReceivedBytes: windowBytes,
+                minNextSeq: Self.windowSeq,
+                minReceivedBytes: Self.windowBytes,
                 timeoutMs: 1500
             )
             finished.set()
@@ -76,16 +76,16 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: halfBytes,
-            nextSeq: halfSeq
+            receivedBytes: Self.halfBytes,
+            nextSeq: Self.halfSeq
         ))
         try? await Task.sleep(for: .milliseconds(60))
         XCTAssertFalse(finished.get(), "ACK every 4 chunks must not release an 8-chunk window")
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         await waiter.value
         XCTAssertTrue(finished.get())
@@ -98,15 +98,15 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
+            receivedBytes: Self.windowBytes,
             nextSeq: 1
         ))
 
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 1500
         )
         XCTAssertLessThan(started.duration(to: .now).milliseconds, 400)
@@ -124,25 +124,25 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         ))
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: halfBytes,
-            nextSeq: halfSeq
+            receivedBytes: Self.halfBytes,
+            nextSeq: Self.halfSeq
         ))
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
 
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 1500
         )
         XCTAssertLessThan(started.duration(to: .now).milliseconds, 400)
@@ -152,15 +152,15 @@ final class OutgoingFileTransferAckTests: XCTestCase {
             await bridge.waitForAck(
                 transferId: transferId,
                 minNextSeq: 16,
-                minReceivedBytes: windowBytes * 2,
+                minReceivedBytes: Self.windowBytes * 2,
                 timeoutMs: 250
             )
             finished.set()
         }
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertFalse(finished.get(), "Duplicate/stale ACK must not satisfy the next window")
@@ -174,16 +174,16 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         await bridge.beginOutgoingTransfer(transferId)
 
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 80
         )
         XCTAssertGreaterThanOrEqual(started.duration(to: .now).milliseconds, 60)
@@ -197,8 +197,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 70
         )
         let elapsedMs = started.duration(to: .now).milliseconds
@@ -214,16 +214,16 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let first = Task {
             await bridge.waitForAck(
                 transferId: transferId,
-                minNextSeq: windowSeq,
-                minReceivedBytes: windowBytes,
+                minNextSeq: Self.windowSeq,
+                minReceivedBytes: Self.windowBytes,
                 timeoutMs: 180
             )
         }
         try? await Task.sleep(for: .milliseconds(20))
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes,
-            nextSeq: windowSeq
+            receivedBytes: Self.windowBytes,
+            nextSeq: Self.windowSeq
         ))
         await first.value
 
@@ -232,7 +232,7 @@ final class OutgoingFileTransferAckTests: XCTestCase {
             await bridge.waitForAck(
                 transferId: transferId,
                 minNextSeq: 16,
-                minReceivedBytes: windowBytes * 2,
+                minReceivedBytes: Self.windowBytes * 2,
                 timeoutMs: 600
             )
             finished.set()
@@ -243,7 +243,7 @@ final class OutgoingFileTransferAckTests: XCTestCase {
 
         await bridge.noteAck(FileChunkAckPayload(
             transferId: transferId,
-            receivedBytes: windowBytes * 2,
+            receivedBytes: Self.windowBytes * 2,
             nextSeq: 16
         ))
         await second.value
@@ -259,8 +259,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let waiter = Task {
             await bridge.waitForAck(
                 transferId: transferId,
-                minNextSeq: windowSeq,
-                minReceivedBytes: windowBytes,
+                minNextSeq: Self.windowSeq,
+                minReceivedBytes: Self.windowBytes,
                 timeoutMs: 1500
             )
             finished.set()
@@ -277,8 +277,8 @@ final class OutgoingFileTransferAckTests: XCTestCase {
         let started = ContinuousClock.now
         await bridge.waitForAck(
             transferId: transferId,
-            minNextSeq: windowSeq,
-            minReceivedBytes: windowBytes,
+            minNextSeq: Self.windowSeq,
+            minReceivedBytes: Self.windowBytes,
             timeoutMs: 1500
         )
         XCTAssertLessThan(started.duration(to: .now).milliseconds, 400)
