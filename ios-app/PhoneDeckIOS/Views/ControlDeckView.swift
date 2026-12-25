@@ -12,6 +12,8 @@ struct ControlDeckView: View {
     @State private var showFilesSheet = false
     @State private var showClipboardSheet = false
     @State private var showAppsSheet = false
+    @State private var showMediaSheet = false
+    @State private var showPortsSheet = false
 
     var body: some View {
         ZStack {
@@ -46,13 +48,31 @@ struct ControlDeckView: View {
                 .presentationBackground(DeckPalette.surface)
         }
         .sheet(isPresented: $showMoreSheet) {
-            MoreToolsSheetView(client: client, onOpenFiles: {
-                showMoreSheet = false
-                client.queryMacFiles()
-                showFilesSheet = true
-            })
+            MoreToolsSheetView(
+                client: client,
+                onOpenFiles: {
+                    showMoreSheet = false
+                    client.queryMacFiles()
+                    showFilesSheet = true
+                },
+                onOpenPorts: {
+                    showMoreSheet = false
+                    client.queryPorts()
+                    showPortsSheet = true
+                }
+            )
             .presentationDetents([.medium])
             .presentationBackground(DeckPalette.surface)
+        }
+        .sheet(isPresented: $showMediaSheet) {
+            MediaSourceSwitcherSheetView(client: client)
+                .presentationDetents([.medium])
+                .presentationBackground(DeckPalette.surface)
+        }
+        .sheet(isPresented: $showPortsSheet) {
+            KillPortSheetView(client: client)
+                .presentationDetents([.medium, .large])
+                .presentationBackground(DeckPalette.surface)
         }
         .fullScreenCover(isPresented: $showFilesSheet) {
             FilesBrowserView(client: client)
@@ -77,7 +97,9 @@ struct ControlDeckView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Circle().fill(DeckPalette.positive).frame(width: 7, height: 7)
+                        Circle()
+                            .fill(client.phase == .connected ? DeckPalette.positive : DeckPalette.caution)
+                            .frame(width: 7, height: 7)
                         Text(client.hostName)
                             .font(DeckFont.sans(16, weight: .semibold))
                             .foregroundStyle(DeckPalette.inkPrimary)
@@ -85,9 +107,9 @@ struct ControlDeckView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(DeckPalette.inkMuted)
                     }
-                    Text(telemetrySummary)
+                    Text(client.phase == .connected ? telemetrySummary : (client.statusDetail ?? "Reconnecting…"))
                         .font(DeckFont.mono(10.5))
-                        .foregroundStyle(DeckPalette.inkMuted)
+                        .foregroundStyle(client.phase == .connected ? DeckPalette.inkMuted : DeckPalette.caution)
                 }
             }
             .buttonStyle(.plain)
@@ -154,40 +176,49 @@ struct ControlDeckView: View {
         let sys = client.systemControl
         let hasMedia = !sys.mediaTitle.isEmpty
         return HStack(spacing: 12) {
-            if let b64 = sys.mediaArtworkBase64,
-               let data = Data(base64Encoded: b64),
-               let img = UIImage(data: data) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 56, height: 56)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-            } else {
-                ZStack {
-                    DeckPalette.surfaceRaised
-                    Image(systemName: hasMedia ? "music.note" : "play.slash")
-                        .foregroundStyle(DeckPalette.inkSecondary)
-                }
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            }
+            Button {
+                DeckHaptics.softTick()
+                showMediaSheet = true
+            } label: {
+                HStack(spacing: 12) {
+                    if let b64 = sys.mediaArtworkBase64,
+                       let data = Data(base64Encoded: b64),
+                       let img = UIImage(data: data) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    } else {
+                        ZStack {
+                            DeckPalette.surfaceRaised
+                            Image(systemName: hasMedia ? "music.note" : "play.slash")
+                                .foregroundStyle(DeckPalette.inkSecondary)
+                        }
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(hasMedia ? (sys.mediaPlaying ? "PLAYING · \(sys.mediaSource.uppercased())" : "PAUSED · \(sys.mediaSource.uppercased())") : "IDLE · MAC MEDIA")
-                    .font(DeckFont.mono(10))
-                    .foregroundStyle(DeckPalette.inkMuted)
-                    .lineLimit(1)
-                Text(hasMedia ? sys.mediaTitle : "Nothing playing on Mac")
-                    .font(DeckFont.sans(15, weight: .semibold))
-                    .foregroundStyle(DeckPalette.inkPrimary)
-                    .lineLimit(1)
-                if !sys.mediaArtist.isEmpty {
-                    Text(sys.mediaArtist)
-                        .font(DeckFont.sans(12))
-                        .foregroundStyle(DeckPalette.inkSecondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(hasMedia ? (sys.mediaPlaying ? "PLAYING · \(sys.mediaSource.uppercased())" : "PAUSED · \(sys.mediaSource.uppercased())") : "IDLE · MAC MEDIA")
+                            .font(DeckFont.mono(10))
+                            .foregroundStyle(DeckPalette.inkMuted)
+                            .lineLimit(1)
+                        Text(hasMedia ? sys.mediaTitle : "Nothing playing on Mac")
+                            .font(DeckFont.sans(15, weight: .semibold))
+                            .foregroundStyle(DeckPalette.inkPrimary)
+                            .lineLimit(1)
+                        if !sys.mediaArtist.isEmpty {
+                            Text(sys.mediaArtist)
+                                .font(DeckFont.sans(12))
+                                .foregroundStyle(DeckPalette.inkSecondary)
+                                .lineLimit(1)
+                        }
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             Spacer(minLength: 4)
 
             HStack(spacing: 6) {

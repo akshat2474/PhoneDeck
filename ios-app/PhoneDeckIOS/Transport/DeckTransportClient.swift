@@ -77,6 +77,11 @@ public final class DeckTransportClient {
     private var pendingEndpoint: NWEndpoint?
     private var pingTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempt: Int = 0
+    private var manualDisconnect: Bool = false
+    private var lastConnectedSecret: String?
+    private var lastConnectedFingerprint: String?
     private var activeDisplayIndex = 0
     private var activeWindowId: UInt32?
 
@@ -227,6 +232,10 @@ public final class DeckTransportClient {
     }
 
     public func disconnectToLauncher() {
+        manualDisconnect = true
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectAttempt = 0
         stopScreenStream()
         pingTask?.cancel()
         connection?.cancel()
@@ -252,8 +261,10 @@ public final class DeckTransportClient {
         secretOverride: String?
     ) {
         pingTask?.cancel()
+        reconnectTask?.cancel()
         connection?.cancel()
         connection = nil
+        manualDisconnect = false
 
         pendingEndpoint = endpoint
         targetHost = displayHost
@@ -301,11 +312,7 @@ public final class DeckTransportClient {
                     case .ready:
                         self.statusDetail = "Authenticating…"
                     case .failed(let err):
-                        self.phase = .disconnected
-                        self.statusDetail = nil
-                        if self.authError == nil {
-                            self.authError = "Connection failed: \(err.localizedDescription)"
-                        }
+                        self.handleUnexpectedDrop(message: "Connection failed: \(err.localizedDescription)")
                     case .cancelled:
                         if self.phase == .connecting {
                             self.phase = .disconnected
@@ -327,10 +334,7 @@ public final class DeckTransportClient {
             onReceiveError: { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.connection === conn else { return }
-                    self.phase = .disconnected
-                    if self.authError == nil {
-                        self.authError = error.localizedDescription
-                    }
+                    self.handleUnexpectedDrop(message: error.localizedDescription)
                 }
             }
         )
@@ -480,6 +484,13 @@ public final class DeckTransportClient {
             }
         case .actionResult:
             if let env = try? decoder.decode(WireEnvelope<ActionResultPayload>.self, from: data) {
+                if env.payload.actionId == "permission.accessibility" && !env.payload.ok {
+                    permissions = PermissionStatus(
+                        accessibility: false,
+                        automation: permissions.automation,
+                        screenRecording: permissions.screenRecording
+                    )
+                }
                 showToast(env.payload.message)
                 if env.payload.ok { DeckHaptics.softTick() } else { DeckHaptics.warning() }
             }
@@ -608,9 +619,13 @@ public final class DeckTransportClient {
         statusDetail = nil
         authError = nil
         pendingPin = nil
+        reconnectAttempt = 0
+        reconnectTask?.cancel()
         DeckHaptics.success()
 
         let pinnedFp = observedCertFingerprint ?? payload.certFingerprint ?? pendingCertFingerprint
+        lastConnectedSecret = effectiveSecret.isEmpty ? lastConnectedSecret : effectiveSecret
+        lastConnectedFingerprint = pinnedFp ?? lastConnectedFingerprint
         savedDevices = tokenStore.upsertSavedDevice(
             hostName: payload.hostName,
             chipName: payload.chipName,
@@ -626,6 +641,52 @@ public final class DeckTransportClient {
         if workspace == .screen {
             startScreenStream()
         }
+    }
+
+    public static func reconnectBackoffSeconds(attempt: Int) -> TimeInterval {
+        let schedule: [TimeInterval] = [1, 2, 4, 8, 15]
+        let clamped = max(0, min(attempt, schedule.count - 1))
+        return schedule[clamped]
+    }
+
+    private func handleUnexpectedDrop(message: String) {
+        let wasInActiveDeck = !showLauncher
+        pingTask?.cancel()
+        connection = nil
+        phase = .disconnected
+        statusDetail = nil
+
+        guard wasInActiveDeck,
+              !manualDisconnect,
+              authError == nil,
+              let secret = lastConnectedSecret,
+              !secret.isEmpty,
+              reconnectAttempt < 5 else {
+            if authError == nil {
+                authError = message
+            }
+            return
+        }
+
+        let delay = Self.reconnectBackoffSeconds(attempt: reconnectAttempt)
+        reconnectAttempt += 1
+        statusDetail = "Reconnecting (\(reconnectAttempt)/5)…"
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, !self.manualDisconnect else { return }
+            self.connect(
+                host: self.targetHost,
+                port: self.targetPort,
+                pin: nil,
+                certFingerprint: self.lastConnectedFingerprint,
+                secretOverride: secret
+            )
+        }
+    }
+
+    public func switchMediaSource(id: String) {
+        sendSystemControl(op: "switch_media_source", arg: id)
     }
 
     private func startPingLoop() {

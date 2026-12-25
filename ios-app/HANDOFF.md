@@ -37,19 +37,12 @@ Ship a native **Swift 6 + SwiftUI** iOS client (`ios-app/`) with **zero third-pa
   - `Views/ConnectionLauncherView.swift` — Live MacBook wallpaper poster card (`M3 Pro · TLS XXXX-XXXX`), nearby Bonjour Macs, QR scanner (`AVCaptureSession`), manual host/port/PIN pairing sheet.
   - `Views/ControlDeckView.swift` — Full-height OLED Control Deck (zero dead space): telemetry header, Remote Screen card, live Media artwork card, full-height draggable Volume/Brightness faders + Night Shift, 2×2 Audio/Mic/Awake/More tiles, Clipboard + Files card, auto-morphing Profile Rail + 8 tactile keycaps.
   - `Views/RemoteScreenView.swift` — Full-screen 120Hz H.264 display, Click/Scroll/Drag/R-Click/Keyboard controls, Window picker, Accessibility-missing banner.
-  - `Views/FilesAndSheetsView.swift` — Mac Home directory browser, Transfers log + iOS Share Sheet export, Audio Output sheet, More Tools (Window Snap + Shot + Lock), Dual Clipboard sheet, Mac Apps launcher sheet.
+  - `Views/FilesAndSheetsView.swift` — Mac Home directory browser, Transfers log + iOS Share Sheet export, Audio Output sheet, More Tools (Files, Ports, Window Snap, Shot, Lock), Media Source Switcher sheet (with artwork thumbnails), Kill Port sheet, Dual Clipboard sheet, Mac Apps launcher sheet.
 - [x] **M4 — XCTest Suite & Simulator Build**
-  - `PhoneDeckIOSTests/PhoneDeckIOSTests.swift` — **8/8 XCTests passing** in `0.011s` on `iPhone 17 Pro` Simulator:
-    1. `testBinaryFileChunkCodecRoundTrip`
-    2. `testFileTransferClientVerifiesSha256AndRejectsMismatch`
-    3. `testH264AnnexBSplitAndAVCCConversion`
-    4. `testLeafFingerprintVerification`
-    5. `testMakeWebSocketURLFormatting`
-    6. `testMutualAuthCryptoMatchesMacDomainSeparation`
-    7. `testPairingURIParserHandlesPinAndFingerprint`
-    8. `testSavedMacRegistryDeduplicatesAndPreservesPin`
-- [x] **M5 — Live End-to-End Verification on iPhone 17 Pro Simulator**
-  - Verified live TLS 1.3 handshake (`TLS_AES_256_GCM_SHA384` + `X25519MLKEM768` + pinned leaf SHA-256 `F8FB-80A3`) and mutual HMAC-SHA256 auth against real `/Applications/PhoneDeck.app` headless daemon (`--headless --port 17745 --pin 884422`), **0 crashes**.
+  - `PhoneDeckIOSTests/PhoneDeckIOSTests.swift` — **9/9 XCTests passing** on `iPhone 17 Pro` Simulator (protocol codecs, mutual auth proofs, leaf-cert pinning, `wss://` URL formatting, `PairingURIParser`, H.264 Annex-B → AVCC splitting, SHA-256 verification/rejection, and auto-reconnect exponential backoff).
+- [x] **M5 — Live End-to-End Verification & Parity Polish**
+  - Verified live TLS 1.3 handshake (`TLS_AES_256_GCM_SHA384` + `X25519MLKEM768` + pinned leaf SHA-256 `F8FB-80A3`) and mutual HMAC-SHA256 auth against real `/Applications/PhoneDeck.app`, **0 crashes**.
+  - Added mid-session `permission.accessibility` rejection handling, exponential-backoff auto-reconnect (`1s → 2s → 4s → 8s → 15s`), Media Source Switcher sheet, and Kill Port sheet.
   - Visually verified on iPhone 17 Pro Simulator:
     - Live OLED Launcher discovering nearby Bonjour Macs (`_phonedeck._tcp`)
     - Live Connected OLED Control Deck displaying real Apple Silicon telemetry (`CPU · MEM · GPU · BAT`), volume/brightness state, audio device, and profile rail

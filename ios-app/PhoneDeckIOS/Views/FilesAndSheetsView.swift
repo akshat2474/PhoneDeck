@@ -268,6 +268,7 @@ struct AudioOutputSheetView: View {
 struct MoreToolsSheetView: View {
     let client: DeckTransportClient
     let onOpenFiles: () -> Void
+    let onOpenPorts: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -278,11 +279,12 @@ struct MoreToolsSheetView: View {
 
             HStack(spacing: 10) {
                 toolChip("Files", icon: "folder") { onOpenFiles() }
+                toolChip("Ports", icon: "network") { onOpenPorts() }
                 toolChip("Shot", icon: "camera") {
                     client.sendSystemControl(op: "screenshot")
                     dismiss()
                 }
-                toolChip("Lock Mac", icon: "lock.fill") {
+                toolChip("Lock", icon: "lock.fill") {
                     client.sendSystemControl(op: "lock_mac")
                     dismiss()
                 }
@@ -432,5 +434,175 @@ struct MacAppsSheetView: View {
             .navigationTitle("Mac Apps")
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+struct MediaSourceSwitcherSheetView: View {
+    let client: DeckTransportClient
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Switch Media Source")
+                        .font(DeckFont.sans(20, weight: .semibold))
+                        .foregroundStyle(DeckPalette.inkPrimary)
+                    Text("Active players & browser tabs on Mac")
+                        .font(DeckFont.sans(12))
+                        .foregroundStyle(DeckPalette.inkMuted)
+                }
+                Spacer()
+            }
+
+            if client.systemControl.mediaSources.isEmpty {
+                Text("No active media players detected on Mac.")
+                    .font(DeckFont.sans(14))
+                    .foregroundStyle(DeckPalette.inkMuted)
+                    .padding(.vertical, 20)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(client.systemControl.mediaSources) { source in
+                            Button {
+                                DeckHaptics.keyPress()
+                                client.switchMediaSource(id: source.id)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    mediaThumb(source.artworkBase64)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(source.title.isEmpty ? source.appName : source.title)
+                                            .font(DeckFont.sans(14, weight: .semibold))
+                                            .foregroundStyle(DeckPalette.inkPrimary)
+                                            .lineLimit(1)
+                                        Text(source.artist.isEmpty ? source.appName : "\(source.appName) · \(source.artist)")
+                                            .font(DeckFont.mono(11))
+                                            .foregroundStyle(DeckPalette.inkSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if source.isCurrent {
+                                        Text("ACTIVE")
+                                            .font(DeckFont.mono(10, weight: .semibold))
+                                            .foregroundStyle(DeckPalette.signalRed)
+                                    }
+                                }
+                                .padding(12)
+                                .background(DeckPalette.surfaceRaised)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(source.isCurrent ? DeckPalette.signalRed : DeckPalette.hairline, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(20)
+    }
+
+    @ViewBuilder
+    private func mediaThumb(_ b64: String?) -> some View {
+        if let b64, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        } else {
+            ZStack {
+                DeckPalette.surfaceRecessed
+                Image(systemName: "music.note")
+                    .foregroundStyle(DeckPalette.inkSecondary)
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+struct KillPortSheetView: View {
+    let client: DeckTransportClient
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Listening Ports")
+                        .font(DeckFont.sans(20, weight: .semibold))
+                        .foregroundStyle(DeckPalette.inkPrimary)
+                    Text("Local TCP services running on Mac")
+                        .font(DeckFont.sans(12))
+                        .foregroundStyle(DeckPalette.inkMuted)
+                }
+                Spacer()
+                Button {
+                    DeckHaptics.softTick()
+                    client.queryPorts()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .foregroundStyle(DeckPalette.inkPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(DeckPalette.surfaceRaised)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if client.listeningPorts.isEmpty {
+                Text("No listening dev ports reported. Tap refresh to scan.")
+                    .font(DeckFont.sans(14))
+                    .foregroundStyle(DeckPalette.inkMuted)
+                    .padding(.vertical, 20)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(client.listeningPorts) { port in
+                            HStack(spacing: 12) {
+                                Text(":\(port.port)")
+                                    .font(DeckFont.mono(13, weight: .semibold))
+                                    .foregroundStyle(DeckPalette.inkPrimary)
+                                    .frame(width: 62, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(port.process)
+                                        .font(DeckFont.sans(14, weight: .medium))
+                                        .foregroundStyle(DeckPalette.inkPrimary)
+                                        .lineLimit(1)
+                                    Text("PID \(port.pid) · \(port.address)")
+                                        .font(DeckFont.mono(10.5))
+                                        .foregroundStyle(DeckPalette.inkMuted)
+                                }
+                                Spacer()
+                                Button("Kill") {
+                                    DeckHaptics.warning()
+                                    client.killPort(port)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                                        client.queryPorts()
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .font(DeckFont.sans(12, weight: .semibold))
+                                .foregroundStyle(DeckPalette.inkPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(DeckPalette.signalRed)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .padding(12)
+                            .background(DeckPalette.surfaceRaised)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(20)
     }
 }

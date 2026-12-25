@@ -162,4 +162,14 @@ final class PhoneDeckIOSTests: XCTestCase {
         )
         XCTAssertNil(DeckTransportClient.makeWebSocketURL(host: "   ", port: 7742))
     }
+
+    @MainActor
+    func testReconnectBackoffScheduleClampsCleanly() {
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 0), 1)
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 1), 2)
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 2), 4)
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 3), 8)
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 4), 15)
+        XCTAssertEqual(DeckTransportClient.reconnectBackoffSeconds(attempt: 99), 15)
+    }
 }
