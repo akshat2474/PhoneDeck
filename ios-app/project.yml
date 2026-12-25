@@ -1,0 +1,72 @@
+name: PhoneDeckIOS
+options:
+  bundleIdPrefix: com.phonedeck
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: false
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  PhoneDeckIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: PhoneDeckIOS
+        excludes:
+          - "**/*.md"
+    info:
+      path: PhoneDeckIOS/Info.plist
+      properties:
+        CFBundleDisplayName: PhoneDeck
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen:
+          UIColorName: ""
+          UIImageName: ""
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: "PhoneDeck connects to your Mac over local Wi-Fi or USB using encrypted TLS 1.3."
+        NSBonjourServices:
+          - _phonedeck._tcp
+        NSCameraUsageDescription: "PhoneDeck scans the Mac Menu Bar QR code to pair and pin your Mac's TLS certificate."
+        UIAppFonts:
+          - instrument_sans_regular.ttf
+          - instrument_sans_medium.ttf
+          - instrument_sans_semibold.ttf
+          - jetbrains_mono_regular.ttf
+          - jetbrains_mono_medium.ttf
+        CFBundleURLTypes:
+          - CFBundleURLName: com.phonedeck.ios.pairing
+            CFBundleURLSchemes:
+              - phonedeck
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.phonedeck.ios
+        INFOPLIST_FILE: PhoneDeckIOS/Info.plist
+
+  PhoneDeckIOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: PhoneDeckIOSTests
+    dependencies:
+      - target: PhoneDeckIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.phonedeck.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
