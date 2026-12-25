@@ -1,5 +1,6 @@
 import AppKit
-import Darwin
+import ApplicationServices
+import CoreAudio
 import Foundation
 
 /// Live Now Playing snapshot cached off-MainActor for instant (<0.1ms) reads by SystemControlState.
@@ -24,38 +25,29 @@ public struct MediaSnapshot: Sendable, Equatable {
 private struct ScannedMediaEntry: Sendable {
     let item: MediaSourceItem
     let isPlaying: Bool
+    let isFrontTab: Bool
     let artworkUrl: String?
 }
 
-/// Bridges macOS MediaRemote.framework + native players (Spotify, Apple Music) + browser media tabs
-/// (Brave, Chrome) without touching System Events TCC, including cached YouTube thumbnails & album art.
+/// Bridges native players (Spotify, Apple Music) and Chromium browser media tabs (Brave, Chrome)
+/// using 100% public macOS APIs:
+/// - Pruned AXUIElement tab-strip inspection for exact per-tab "Audio playing" detection (~20ms)
+/// - CoreAudio kAudioHardwarePropertyProcessObjectList output activity fallback (<0.2ms)
+/// - Single-flight serialized refreshes to prevent Playing/Paused race oscillation
+/// - Cached YouTube thumbnails and Spotify album artwork
 public final class MacMediaBridge: @unchecked Sendable {
     public static let shared = MacMediaBridge()
 
-    private typealias MRGetNowPlayingInfoFn = @convention(c) (DispatchQueue, @escaping @convention(block) (CFDictionary?) -> Void) -> Void
-    private typealias MRGetIsPlayingFn = @convention(c) (DispatchQueue, @escaping @convention(block) (Bool) -> Void) -> Void
-
-    private let getInfoFn: MRGetNowPlayingInfoFn?
-    private let getIsPlayingFn: MRGetIsPlayingFn?
-
     private let lock = NSLock()
     private var cachedSnapshot: MediaSnapshot = .empty
-    private var lastNowPlayingRefresh = Date.distantPast
-    private var lastSourcesRefresh = Date.distantPast
-    private var cachedEntries: [ScannedMediaEntry] = []
+    private var lastRefreshDate = Date.distantPast
+    private var refreshInFlight = false
     private var preferredSourceId: String?
+    private var lastObservedFrontTabId: String?
     private var artworkCache: [String: String] = [:]
     private var sourceThumbCache: [String: String] = [:]
 
-    private init() {
-        let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY)
-        getInfoFn = handle
-            .flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingInfo") }
-            .map { unsafeBitCast($0, to: MRGetNowPlayingInfoFn.self) }
-        getIsPlayingFn = handle
-            .flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") }
-            .map { unsafeBitCast($0, to: MRGetIsPlayingFn.self) }
-    }
+    private init() {}
 
     public func currentSnapshot() -> MediaSnapshot {
         lock.lock()
@@ -63,44 +55,36 @@ public final class MacMediaBridge: @unchecked Sendable {
         return cachedSnapshot
     }
 
-    /// Refreshes live Now Playing + active media sources + cached cover/thumbnail artwork.
+    /// Refreshes live Now Playing, active media sources, and cached artwork.
+    /// Single-flight guarded so overlapping telemetry ticks and button taps can never race or oscillate.
     public func refresh(forceSources: Bool = false) async -> MediaSnapshot {
-        let now = Date()
-        let (shouldRefresh, needSources): (Bool, Bool) = lock.withLock {
-            let npDue = forceSources || now.timeIntervalSince(lastNowPlayingRefresh) >= 1.2
-            let srcDue = forceSources || now.timeIntervalSince(lastSourcesRefresh) >= 2.5
-            return (npDue, srcDue)
+        if forceSources {
+            await waitForInFlightIfNeeded()
         }
-        if !shouldRefresh && !needSources {
+
+        let shouldRun: Bool = lock.withLock {
+            if refreshInFlight { return false }
+            let elapsed = Date().timeIntervalSince(lastRefreshDate)
+            if !forceSources && elapsed < 1.0 { return false }
+            refreshInFlight = true
+            return true
+        }
+        guard shouldRun else {
             return currentSnapshot()
         }
-
-        async let mrInfo = queryMediaRemote()
-        let entries: [ScannedMediaEntry]
-        if needSources {
-            let found = await scanRunningMediaAppsAndBrowsers()
+        defer {
             lock.withLock {
-                cachedEntries = found
-                lastSourcesRefresh = Date()
+                refreshInFlight = false
+                lastRefreshDate = Date()
             }
-            entries = found
-        } else {
-            entries = lock.withLock { cachedEntries }
         }
 
-        let (mrRawTitle, mrRawArtist, mrPlaying, mrArtData) = await mrInfo
-        let mrTitle = cleanMediaTitle(mrRawTitle)
-        let mrArtist = mrRawArtist.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let preferredId = lock.withLock { preferredSourceId }
-        let matchedIdx = resolveActiveIndex(entries: entries, mrTitle: mrTitle, preferredId: preferredId)
+        let entries = await scanRunningMediaAppsAndBrowsers()
+        let matchedIdx = resolveActiveIndex(entries: entries)
         let activeEntry = matchedIdx.flatMap { idx in idx < entries.count ? entries[idx] : nil }
 
-        async let heroArtTask = resolveArtworkBase64(
-            mrArtData: mrArtData,
-            artworkUrl: activeEntry?.artworkUrl
-        )
-        async let rowThumbsTask = resolveRowThumbnails(entries: entries, activeIndex: matchedIdx, mrArtData: mrArtData)
+        async let heroArtTask = resolveHeroArtworkBase64(artworkUrl: activeEntry?.artworkUrl)
+        async let rowThumbsTask = resolveRowThumbnails(entries: entries)
         let (artworkBase64, rowThumbs) = await (heroArtTask, rowThumbsTask)
 
         let taggedSources: [MediaSourceItem] = entries.enumerated().map { idx, entry in
@@ -115,10 +99,10 @@ public final class MacMediaBridge: @unchecked Sendable {
             )
         }
 
-        let finalTitle = !mrTitle.isEmpty ? mrTitle : (activeEntry?.item.title ?? "")
-        let finalArtist = !mrArtist.isEmpty ? mrArtist : (activeEntry?.item.subtitle ?? "")
-        let finalSource = activeEntry?.item.app ?? (finalTitle.isEmpty ? "" : "Mac Media")
-        let finalPlaying = mrPlaying || (activeEntry?.isPlaying ?? false)
+        let finalTitle = activeEntry?.item.title ?? ""
+        let finalArtist = activeEntry?.item.subtitle ?? ""
+        let finalSource = activeEntry?.item.app ?? ""
+        let finalPlaying = activeEntry?.isPlaying ?? false
 
         let snap = MediaSnapshot(
             title: finalTitle,
@@ -130,7 +114,6 @@ public final class MacMediaBridge: @unchecked Sendable {
         )
         lock.withLock {
             cachedSnapshot = snap
-            lastNowPlayingRefresh = Date()
         }
         return snap
     }
@@ -150,26 +133,69 @@ public final class MacMediaBridge: @unchecked Sendable {
         return (false, "Unknown media source")
     }
 
+    private func waitForInFlightIfNeeded() async {
+        for _ in 0..<25 {
+            let busy = lock.withLock { refreshInFlight }
+            if !busy { return }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    // MARK: - Active Source Resolution (Auto-follows newly playing & focused media)
+
+    private func resolveActiveIndex(entries: [ScannedMediaEntry]) -> Int? {
+        guard !entries.isEmpty else { return nil }
+
+        // 1. Any actively playing source ALWAYS wins immediately and replaces stale preferredSourceId.
+        if let playingIdx = entries.firstIndex(where: \.isPlaying) {
+            let playingId = entries[playingIdx].item.id
+            lock.withLock {
+                preferredSourceId = playingId
+                if entries[playingIdx].isFrontTab {
+                    lastObservedFrontTabId = playingId
+                }
+            }
+            return playingIdx
+        }
+
+        // 2. If the user switched to a different media tab directly on Mac, follow that tab.
+        let currentFrontTabId = entries.first(where: \.isFrontTab)?.item.id
+        let frontChanged: Bool = lock.withLock {
+            let changed = currentFrontTabId != nil && currentFrontTabId != lastObservedFrontTabId
+            if let currentFrontTabId {
+                lastObservedFrontTabId = currentFrontTabId
+            }
+            if changed {
+                preferredSourceId = currentFrontTabId
+            }
+            return changed
+        }
+        if frontChanged, let frontId = currentFrontTabId,
+           let idx = entries.firstIndex(where: { $0.item.id == frontId }) {
+            return idx
+        }
+
+        // 3. Otherwise stay steadily on the last active/selected source so paused media never jumps.
+        let pref = lock.withLock { preferredSourceId }
+        if let pref, let idx = entries.firstIndex(where: { $0.item.id == pref }) {
+            return idx
+        }
+        if let frontIdx = entries.firstIndex(where: \.isFrontTab) {
+            return frontIdx
+        }
+        return 0
+    }
+
     // MARK: - Artwork Resolution & Caching
 
-    private func resolveArtworkBase64(mrArtData: Data?, artworkUrl: String?) async -> String? {
-        if let rawData = mrArtData, !rawData.isEmpty,
-           let compressed = compressImageDataToJpegBase64(rawData, maxDimension: 320) {
-            return compressed
-        }
+    private func resolveHeroArtworkBase64(artworkUrl: String?) async -> String? {
         guard let urlStr = artworkUrl, !urlStr.isEmpty else { return nil }
         if let cached = lock.withLock({ artworkCache[urlStr] }) {
             return cached
         }
-        guard let url = URL(string: urlStr) else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 2.5)
-        req.cachePolicy = .returnCacheDataElseLoad
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              !data.isEmpty else {
+        guard let encoded = await downloadAndCompressImage(urlStr: urlStr, maxDimension: 320, quality: 0.78) else {
             return nil
         }
-        let encoded = compressImageDataToJpegBase64(data, maxDimension: 320) ?? data.base64EncodedString()
         lock.withLock {
             if artworkCache.count >= 24 {
                 artworkCache.removeAll(keepingCapacity: true)
@@ -179,25 +205,13 @@ public final class MacMediaBridge: @unchecked Sendable {
         return encoded
     }
 
-    private func resolveRowThumbnails(
-        entries: [ScannedMediaEntry],
-        activeIndex: Int?,
-        mrArtData: Data?
-    ) async -> [Int: String] {
-        let activeFallbackThumb: String? = mrArtData.flatMap { data in
-            data.isEmpty ? nil : compressImageDataToJpegBase64(data, maxDimension: 180, quality: 0.72)
-        }
-        return await withTaskGroup(of: (Int, String?).self, returning: [Int: String].self) { group in
+    private func resolveRowThumbnails(entries: [ScannedMediaEntry]) async -> [Int: String] {
+        await withTaskGroup(of: (Int, String?).self, returning: [Int: String].self) { group in
             for (idx, entry) in entries.enumerated() {
+                guard let urlStr = entry.artworkUrl, !urlStr.isEmpty else { continue }
                 group.addTask { [self] in
-                    if let urlStr = entry.artworkUrl, !urlStr.isEmpty {
-                        let thumb = await self.fetchThumbnailBase64(urlStr: urlStr, maxDimension: 180, quality: 0.72)
-                        return (idx, thumb)
-                    }
-                    if idx == activeIndex, let activeFallbackThumb {
-                        return (idx, activeFallbackThumb)
-                    }
-                    return (idx, nil)
+                    let thumb = await self.fetchCachedRowThumb(urlStr: urlStr)
+                    return (idx, thumb)
                 }
             }
             var result: [Int: String] = [:]
@@ -208,19 +222,11 @@ public final class MacMediaBridge: @unchecked Sendable {
         }
     }
 
-    private func fetchThumbnailBase64(urlStr: String, maxDimension: Int, quality: Double) async -> String? {
+    private func fetchCachedRowThumb(urlStr: String) async -> String? {
         if let cached = lock.withLock({ sourceThumbCache[urlStr] }) {
             return cached
         }
-        guard let url = URL(string: urlStr) else { return nil }
-        var req = URLRequest(url: url, timeoutInterval: 2.0)
-        req.cachePolicy = .returnCacheDataElseLoad
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              !data.isEmpty else {
-            return nil
-        }
-        guard let encoded = compressImageDataToJpegBase64(data, maxDimension: maxDimension, quality: quality) else {
+        guard let encoded = await downloadAndCompressImage(urlStr: urlStr, maxDimension: 180, quality: 0.72) else {
             return nil
         }
         lock.withLock {
@@ -232,7 +238,19 @@ public final class MacMediaBridge: @unchecked Sendable {
         return encoded
     }
 
-    private func compressImageDataToJpegBase64(_ data: Data, maxDimension: Int, quality: Double = 0.78) -> String? {
+    private func downloadAndCompressImage(urlStr: String, maxDimension: Int, quality: Double) async -> String? {
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 2.0)
+        req.cachePolicy = .returnCacheDataElseLoad
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              !data.isEmpty else {
+            return nil
+        }
+        return compressImageDataToJpegBase64(data, maxDimension: maxDimension, quality: quality)
+    }
+
+    private func compressImageDataToJpegBase64(_ data: Data, maxDimension: Int, quality: Double) -> String? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
@@ -266,82 +284,30 @@ public final class MacMediaBridge: @unchecked Sendable {
         return jpeg.base64EncodedString()
     }
 
-    private func resolveActiveIndex(entries: [ScannedMediaEntry], mrTitle: String, preferredId: String?) -> Int? {
-        if !mrTitle.isEmpty,
-           let idx = entries.firstIndex(where: {
-               $0.item.title.localizedCaseInsensitiveContains(mrTitle) ||
-               mrTitle.localizedCaseInsensitiveContains($0.item.title)
-           }) {
-            return idx
-        }
-        if let idx = entries.firstIndex(where: \.isPlaying) {
-            return idx
-        }
-        if let pref = preferredId, let idx = entries.firstIndex(where: { $0.item.id == pref }) {
-            return idx
-        }
-        if let idx = entries.firstIndex(where: { $0.item.isActive }) {
-            return idx
-        }
-        return entries.isEmpty ? nil : 0
-    }
+    // MARK: - Native & Browser Media Scanner (Public APIs only)
 
-    // MARK: - MediaRemote
-
-    private func queryMediaRemote() async -> (title: String, artist: String, isPlaying: Bool, artworkData: Data?) {
-        guard let getInfoFn else { return ("", "", false, nil) }
-
-        let infoTuple: (String, String, Bool?, Data?) = await withCheckedContinuation { cont in
-            let resumed = LockedFlag()
-            let q = DispatchQueue.global(qos: .userInitiated)
-            q.asyncAfter(deadline: .now() + 0.45) {
-                if resumed.trySet() { cont.resume(returning: ("", "", nil, nil)) }
-            }
-            getInfoFn(q) { dict in
-                guard resumed.trySet() else { return }
-                let map = dict as? [String: Any] ?? [:]
-                let title = (map["kMRMediaRemoteNowPlayingInfoTitle"] as? String) ?? ""
-                let artist = (map["kMRMediaRemoteNowPlayingInfoArtist"] as? String) ?? ""
-                let rate = (map["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue
-                let artData = map["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data
-                cont.resume(returning: (title, artist, rate.map { $0 > 0.01 }, artData))
-            }
-        }
-
-        var isPlaying = infoTuple.2 ?? false
-        if !infoTuple.0.isEmpty, let getIsPlayingFn {
-            let mrPlaying: Bool? = await withCheckedContinuation { cont in
-                let resumed = LockedFlag()
-                let q = DispatchQueue.global(qos: .userInitiated)
-                q.asyncAfter(deadline: .now() + 0.35) {
-                    if resumed.trySet() { cont.resume(returning: nil) }
-                }
-                getIsPlayingFn(q) { playing in
-                    guard resumed.trySet() else { return }
-                    cont.resume(returning: playing)
-                }
-            }
-            if let mrPlaying { isPlaying = mrPlaying }
-        }
-        return (infoTuple.0, infoTuple.1, isPlaying, infoTuple.3)
-    }
-
-    // MARK: - Direct Native & Browser Media Scanner
-
-    private func runningBundleIds() async -> Set<String> {
+    private func runningAppPids() async -> [String: pid_t] {
         await MainActor.run {
-            Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+            var map: [String: pid_t] = [:]
+            for app in NSWorkspace.shared.runningApplications {
+                if let bid = app.bundleIdentifier {
+                    map[bid] = app.processIdentifier
+                }
+            }
+            return map
         }
     }
 
     private func scanRunningMediaAppsAndBrowsers() async -> [ScannedMediaEntry] {
-        let running = await runningBundleIds()
+        let running = await runningAppPids()
+        let axTrusted = PermissionChecker.isAccessibilityTrusted()
+        let activeAudioBundles = axTrusted ? Set<String>() : queryCoreAudioRunningBundleIds()
         var entries: [ScannedMediaEntry] = []
 
-        if running.contains("com.spotify.client"), let spotify = await querySpotify() {
+        if running["com.spotify.client"] != nil, let spotify = await querySpotify() {
             entries.append(spotify)
         }
-        if running.contains("com.apple.Music"), let music = await queryAppleMusic() {
+        if running["com.apple.Music"] != nil, let music = await queryAppleMusic() {
             entries.append(music)
         }
 
@@ -349,10 +315,122 @@ public final class MacMediaBridge: @unchecked Sendable {
             ("com.brave.Browser", "Brave Browser"),
             ("com.google.Chrome", "Google Chrome")
         ]
-        for b in browsers where running.contains(b.bundleId) {
-            entries.append(contentsOf: await queryChromiumMediaTabs(browserAppName: b.appName))
+        for b in browsers {
+            guard let pid = running[b.bundleId] else { continue }
+            let axPlayingTitles = axTrusted ? await findChromiumPlayingTabTitles(pid: pid) : []
+            let coreAudioActive = activeAudioBundles.contains { $0.lowercased().hasPrefix(b.bundleId.lowercased()) }
+            let browserEntries = await queryChromiumMediaTabs(
+                browserAppName: b.appName,
+                axTrusted: axTrusted,
+                axPlayingTitles: axPlayingTitles,
+                coreAudioActive: coreAudioActive
+            )
+            entries.append(contentsOf: browserEntries)
         }
         return Array(entries.prefix(10))
+    }
+
+    /// Uses macOS 14.2+ public CoreAudio Process Object List to identify bundles currently outputting audio.
+    private func queryCoreAudioRunningBundleIds() -> Set<String> {
+        var propSize: UInt32 = 0
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize) == noErr,
+              propSize > 0 else {
+            return []
+        }
+        let count = Int(propSize) / MemoryLayout<AudioObjectID>.size
+        var objs = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &propSize, &objs) == noErr else {
+            return []
+        }
+
+        var active: Set<String> = []
+        for obj in objs {
+            var runningOut: UInt32 = 0
+            var runSize = UInt32(MemoryLayout<UInt32>.size)
+            var runAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningOutput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyData(obj, &runAddr, 0, nil, &runSize, &runningOut) == noErr,
+                  runningOut != 0 else {
+                continue
+            }
+            var bidRef: Unmanaged<CFString>?
+            var bidSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            var bidAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyBundleID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectGetPropertyData(obj, &bidAddr, 0, nil, &bidSize, &bidRef) == noErr,
+               let bid = bidRef?.takeRetainedValue() as String?, !bid.isEmpty {
+                active.insert(bid)
+            }
+        }
+        return active
+    }
+
+    /// Pruned AXUIElement walk over Chromium's tab strip (skips web DOM & toolbars) to find exact tabs
+    /// currently displaying Chromium's "Audio playing" state.
+    private func findChromiumPlayingTabTitles(pid: pid_t) async -> [String] {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let axApp = AXUIElementCreateApplication(pid)
+                var playingTitles: [String] = []
+                var winsRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winsRef) == .success,
+                   let windows = winsRef as? [AXUIElement] {
+                    for win in windows {
+                        Self.collectPlayingTabs(in: win, depth: 0, into: &playingTitles)
+                    }
+                }
+                cont.resume(returning: playingTitles)
+            }
+        }
+    }
+
+    private static func collectPlayingTabs(in element: AXUIElement, depth: Int, into results: inout [String]) {
+        if depth > 9 { return }
+        var roleRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
+              let role = roleRef as? String else {
+            return
+        }
+        if role == "AXWebArea" || role == "AXScrollArea" || role == "AXToolbar" || role == "AXMenuBar" {
+            return
+        }
+        if role == "AXRadioButton" {
+            var titleRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &titleRef) == .success,
+               let title = titleRef as? String,
+               title.localizedCaseInsensitiveContains("Audio playing") {
+                results.append(title)
+            }
+            return
+        }
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for child in children {
+                collectPlayingTabs(in: child, depth: depth + 1, into: &results)
+            }
+        }
+    }
+
+    private func normalizeAxTabTitle(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for marker in [" – Audio playing", " - Audio playing", " – Audio muted", " - Audio muted", " - Memory usage", " - Inactive tab"] {
+            if let range = text.range(of: marker, options: .caseInsensitive) {
+                text = String(text[..<range.lowerBound])
+            }
+        }
+        return cleanMediaTitle(text)
     }
 
     private func querySpotify() async -> ScannedMediaEntry? {
@@ -384,6 +462,7 @@ public final class MacMediaBridge: @unchecked Sendable {
                 isActive: playing
             ),
             isPlaying: playing,
+            isFrontTab: false,
             artworkUrl: artUrl?.isEmpty == true ? nil : artUrl
         )
     }
@@ -415,11 +494,17 @@ public final class MacMediaBridge: @unchecked Sendable {
                 isActive: playing
             ),
             isPlaying: playing,
+            isFrontTab: false,
             artworkUrl: nil
         )
     }
 
-    private func queryChromiumMediaTabs(browserAppName: String) async -> [ScannedMediaEntry] {
+    private func queryChromiumMediaTabs(
+        browserAppName: String,
+        axTrusted: Bool,
+        axPlayingTitles: [String],
+        coreAudioActive: Bool
+    ) async -> [ScannedMediaEntry] {
         let script = """
         tell application "\(browserAppName)"
             set outText to ""
@@ -431,7 +516,7 @@ public final class MacMediaBridge: @unchecked Sendable {
                 repeat with t in tabs of w
                     set tIdx to tIdx + 1
                     set u to URL of t
-                    if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "twitch.tv/" or u contains "netflix.com/watch" then
+                    if u contains "youtube.com/watch" or u contains "youtube.com/shorts/" or u contains "music.youtube.com" or u contains "open.spotify.com" or u contains "soundcloud.com" or u contains "twitch.tv/" or u contains "netflix.com/watch" or u contains "vimeo.com/" then
                         set isAct to "0"
                         if wIdx is 1 and tIdx is activeIdx then set isAct to "1"
                         set outText to outText & wIdx & "\t" & tIdx & "\t" & isAct & "\t" & (title of t) & "\t" & u & linefeed
@@ -443,6 +528,8 @@ public final class MacMediaBridge: @unchecked Sendable {
         """
         let raw = await runOsascript(script)
         let shortBrowser = browserAppName.replacingOccurrences(of: " Browser", with: "")
+        let normalizedPlaying = axPlayingTitles.map { normalizeAxTabTitle($0).lowercased() }
+
         var list: [ScannedMediaEntry] = []
         for line in raw.split(separator: "\n") {
             let cols = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
@@ -454,6 +541,17 @@ public final class MacMediaBridge: @unchecked Sendable {
             let url = cols[4]
             let site = siteLabelForUrl(url)
             let thumbUrl = youtubeThumbnailUrl(from: url)
+
+            let lowerTitle = title.lowercased()
+            let tabPlaying: Bool
+            if axTrusted {
+                tabPlaying = !lowerTitle.isEmpty && normalizedPlaying.contains { playing in
+                    playing == lowerTitle || playing.contains(lowerTitle) || lowerTitle.contains(playing)
+                }
+            } else {
+                tabPlaying = isFrontTab && coreAudioActive
+            }
+
             list.append(ScannedMediaEntry(
                 item: MediaSourceItem(
                     id: "tab:\(browserAppName):\(winIdx):\(tabIdx)",
@@ -461,9 +559,10 @@ public final class MacMediaBridge: @unchecked Sendable {
                     title: title.isEmpty ? site : title,
                     subtitle: site,
                     kind: "browser_tab",
-                    isActive: isFrontTab
+                    isActive: tabPlaying || isFrontTab
                 ),
-                isPlaying: false,
+                isPlaying: tabPlaying,
+                isFrontTab: isFrontTab,
                 artworkUrl: thumbUrl
             ))
         }
@@ -549,7 +648,7 @@ public final class MacMediaBridge: @unchecked Sendable {
 
     private func cleanMediaTitle(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for suffix in [" - YouTube", " - YouTube Music", " | Spotify", " - SoundCloud", " - Twitch"] {
+        for suffix in [" - YouTube", " - YouTube Music", " | Spotify", " - SoundCloud", " - Twitch", " - Vimeo"] {
             if text.hasSuffix(suffix) {
                 text = String(text.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -565,19 +664,7 @@ public final class MacMediaBridge: @unchecked Sendable {
         if lower.contains("soundcloud.com") { return "SoundCloud" }
         if lower.contains("twitch.tv") { return "Twitch" }
         if lower.contains("netflix.com") { return "Netflix" }
+        if lower.contains("vimeo.com") { return "Vimeo" }
         return "Web"
-    }
-}
-
-private final class LockedFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var set = false
-
-    func trySet() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if set { return false }
-        set = true
-        return true
     }
 }

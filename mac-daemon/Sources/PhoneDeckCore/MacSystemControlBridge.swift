@@ -198,23 +198,23 @@ public enum MacSystemControlBridge {
             return (ok, ok ? "Brightness \(Int((b * 100).rounded()))%" : "Brightness unavailable")
         case "media_play_pause":
             postMediaKey(16) // NX_KEYTYPE_PLAY
-            try? await Task.sleep(for: .milliseconds(160))
-            _ = await MacMediaBridge.shared.refresh(forceSources: false)
+            try? await Task.sleep(for: .milliseconds(350))
+            _ = await MacMediaBridge.shared.refresh(forceSources: true)
             return (true, "Play / Pause")
         case "media_next":
             postMediaKey(17) // NX_KEYTYPE_NEXT
-            try? await Task.sleep(for: .milliseconds(220))
-            _ = await MacMediaBridge.shared.refresh(forceSources: false)
+            try? await Task.sleep(for: .milliseconds(400))
+            _ = await MacMediaBridge.shared.refresh(forceSources: true)
             return (true, "Next track")
         case "media_prev":
             postMediaKey(18) // NX_KEYTYPE_PREVIOUS
-            try? await Task.sleep(for: .milliseconds(220))
-            _ = await MacMediaBridge.shared.refresh(forceSources: false)
+            try? await Task.sleep(for: .milliseconds(400))
+            _ = await MacMediaBridge.shared.refresh(forceSources: true)
             return (true, "Previous track")
         case "switch_media_source":
             let target = (req.arg ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let res = await MacMediaBridge.shared.switchToSource(id: target)
-            try? await Task.sleep(for: .milliseconds(260))
+            try? await Task.sleep(for: .milliseconds(380))
             _ = await MacMediaBridge.shared.refresh(forceSources: true)
             return res
         case "refresh_media":
