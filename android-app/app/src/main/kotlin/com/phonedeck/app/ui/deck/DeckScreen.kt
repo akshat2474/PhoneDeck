@@ -539,6 +539,7 @@ fun DeckScreen(
                 frameFlow = screenFrameFlow,
                 statsFlow = screenStatsFlow,
                 streamStatus = session.screenStatus,
+                accessibilityGranted = session.permissions.accessibility,
                 preferredFps = session.preferredStreamFps,
                 textInputFocus = session.textInputFocus,
                 macWindows = session.macWindows,

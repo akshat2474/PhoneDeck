@@ -105,9 +105,9 @@ struct MenuBarView: View {
                     Text("\(coordinator.pairingHost):\(coordinator.port)")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(MenuPalette.inkSecondary)
-                    Text(coordinator.usbOnly ? "Loopback only" : "USB + LAN active")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(MenuPalette.inkMuted)
+                    Text("TLS 1.3 · \(coordinator.tlsShortFingerprint)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(MenuPalette.positive)
                 }
             }
 
@@ -115,18 +115,46 @@ struct MenuBarView: View {
                 .fill(MenuPalette.hairline)
                 .frame(height: 1)
 
-            HStack {
-                Text("USB-only loopback")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(MenuPalette.inkSecondary)
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { coordinator.usbOnly },
-                    set: { coordinator.setUsbOnly($0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .labelsHidden()
+            VStack(spacing: 6) {
+                HStack {
+                    Text("USB-only loopback")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { coordinator.usbOnly },
+                        set: { coordinator.setUsbOnly($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                }
+                HStack {
+                    Text("Live clipboard sync")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { coordinator.liveClipboardSync },
+                        set: { coordinator.setLiveClipboardSync($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                }
+                HStack {
+                    Text("Allow remote shell")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(MenuPalette.inkSecondary)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { coordinator.allowRemoteShell },
+                        set: { coordinator.setAllowRemoteShell($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .labelsHidden()
+                }
             }
         }
         .padding(12)

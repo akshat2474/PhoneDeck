@@ -26,6 +26,7 @@ data class SavedMacDevice(
     val lastTransport: String = "USB",
     val lastConnectedAtMs: Long = 0L,
     val encryptedToken: String = "",
+    val certFingerprint: String? = null,
     val thumbnailPath: String? = null,
     val thumbnailUpdatedAtMs: Long = 0L,
     val lastActiveApp: String? = null,
@@ -69,6 +70,7 @@ object SavedDeviceRegistry {
         val merged = incoming.copy(
             lanHost = incomingLan ?: sanitizeLanHost(matched?.lanHost),
             encryptedToken = incoming.encryptedToken.ifEmpty { matched?.encryptedToken.orEmpty() },
+            certFingerprint = incoming.certFingerprint?.takeIf { it.isNotBlank() } ?: matched?.certFingerprint,
             thumbnailPath = incoming.thumbnailPath ?: matched?.thumbnailPath,
             thumbnailUpdatedAtMs = if (incoming.thumbnailUpdatedAtMs > 0L) {
                 incoming.thumbnailUpdatedAtMs
@@ -180,10 +182,11 @@ class TokenStore(context: Context) {
         port: Int,
         lastTransport: String,
         token: String,
+        certFingerprint: String? = null,
         connectedAtMs: Long = System.currentTimeMillis()
     ): List<SavedMacDevice> {
         val id = SavedDeviceRegistry.normalizeId(hostName, lanHost ?: lastHost)
-        val encrypted = encrypt(token) ?: ""
+        val encrypted = if (token.isNotEmpty()) (encrypt(token) ?: "") else ""
         val incoming = SavedMacDevice(
             id = id,
             hostName = hostName.trim().ifEmpty { lanHost ?: "Mac" },
@@ -192,7 +195,8 @@ class TokenStore(context: Context) {
             port = port,
             lastTransport = lastTransport,
             lastConnectedAtMs = connectedAtMs,
-            encryptedToken = encrypted
+            encryptedToken = encrypted,
+            certFingerprint = certFingerprint?.takeIf { it.isNotBlank() }
         )
         val updated = SavedDeviceRegistry.upsert(listSavedDevices(), incoming)
         persistSavedDevices(updated)

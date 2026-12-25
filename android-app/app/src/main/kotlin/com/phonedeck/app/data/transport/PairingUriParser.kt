@@ -5,11 +5,12 @@ import java.net.URI
 data class PairingTarget(
     val host: String,
     val port: Int,
-    val pin: String?
+    val pin: String?,
+    val certFingerprint: String? = null
 )
 
 /**
- * Pure parser for PhoneDeck QR / deep-link URIs (`phonedeck://host:port?pin=XXXXXX`).
+ * Pure parser for PhoneDeck QR / deep-link URIs (`phonedeck://host:port?pin=XXXXXX&fp=<sha256>`).
  */
 object PairingUriParser {
     fun parse(raw: String?): PairingTarget? {
@@ -21,7 +22,11 @@ object PairingUriParser {
         val pin = extractQueryParam(uri.rawQuery, "pin")
             ?.filter(Char::isDigit)
             ?.takeIf { it.length == 6 }
-        return PairingTarget(host = host, port = port, pin = pin)
+        val fp = extractQueryParam(uri.rawQuery, "fp")
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+        return PairingTarget(host = host, port = port, pin = pin, certFingerprint = fp)
     }
 
     private fun extractQueryParam(rawQuery: String?, name: String): String? {

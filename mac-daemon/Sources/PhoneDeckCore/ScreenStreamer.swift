@@ -319,6 +319,60 @@ enum H264FramedPacketBuilder {
     }
 }
 
+/// AIMD (Additive Increase / Multiplicative Decrease) adaptive bitrate controller for live H.264 streaming.
+/// Steps bitrate down immediately on socket backpressure / drops and recovers smoothly when the link clears.
+public struct AdaptiveBitrateController: Sendable, Equatable {
+    public static let defaultTiers: [Int] = [3_000_000, 6_000_000, 12_000_000, 24_000_000, 36_000_000, 48_000_000]
+
+    public let maxBitrate: Int
+    public let minBitrate: Int
+    public private(set) var currentBitrate: Int
+    private var cleanWindows: Int = 0
+    private var lastAdjustmentNs: UInt64 = 0
+
+    public init(fps: Int) {
+        let ceiling = fps >= 90 ? 48_000_000 : (fps >= 50 ? 36_000_000 : 12_000_000)
+        self.maxBitrate = ceiling
+        self.minBitrate = 2_500_000
+        self.currentBitrate = ceiling
+    }
+
+    /// Evaluates one congestion observation; returns the new bitrate only when a step change is warranted.
+    public mutating func observe(dropped: Bool, inFlight: Int, maxInFlight: Int, nowNs: UInt64) -> Int? {
+        let congested = dropped || inFlight >= max(3, maxInFlight - 2)
+        if congested {
+            cleanWindows = 0
+            // Cooldown 450ms between step-downs so burst drops don't collapse straight to minimum in 1 frame.
+            if lastAdjustmentNs > 0 && nowNs > lastAdjustmentNs && (nowNs - lastAdjustmentNs) < 450_000_000 {
+                return nil
+            }
+            let next = max(minBitrate, Int(Double(currentBitrate) * 0.62))
+            guard next < currentBitrate else { return nil }
+            currentBitrate = next
+            lastAdjustmentNs = nowNs
+            return next
+        }
+
+        // Healthy link: require 4 clean ticks (~2s) before stepping up toward ceiling.
+        if inFlight <= 2 && currentBitrate < maxBitrate {
+            if lastAdjustmentNs > 0 && nowNs > lastAdjustmentNs && (nowNs - lastAdjustmentNs) < 500_000_000 {
+                return nil
+            }
+            cleanWindows += 1
+            if cleanWindows >= 4 {
+                cleanWindows = 0
+                let step = max(2_000_000, Int(Double(currentBitrate) * 0.25))
+                let next = min(maxBitrate, currentBitrate + step)
+                guard next > currentBitrate else { return nil }
+                currentBitrate = next
+                lastAdjustmentNs = nowNs
+                return next
+            }
+        }
+        return nil
+    }
+}
+
 private final class H264VideoEncoder: @unchecked Sendable {
     private let width: Int
     private let height: Int
@@ -328,11 +382,13 @@ private final class H264VideoEncoder: @unchecked Sendable {
     private var forceNextKeyframe = true
     private var frameIndex: Int64 = 0
     private let fps: Int
+    private var abr: AdaptiveBitrateController
 
     init?(width: Int, height: Int, fps: Int, onEncodedFrame: @escaping @Sendable (Data) -> Void) {
         self.width = width
         self.height = height
         self.fps = fps
+        self.abr = AdaptiveBitrateController(fps: fps)
         self.onEncodedFrame = onEncodedFrame
 
         let callback: VTCompressionOutputCallback = { refcon, _, status, _, sampleBuffer in
@@ -356,10 +412,8 @@ private final class H264VideoEncoder: @unchecked Sendable {
         )
         guard status == noErr, let created = sessionOpt else { return nil }
 
-        // USB/LAN has ample headroom; a starved rate controller drops frames on scrolling text (the
-        // exact content a remote screen shows most), so give the encoder generous budget at every tier.
-        let bitrate = fps >= 90 ? 48_000_000 : (fps >= 50 ? 36_000_000 : 12_000_000)
-        let peakBytesPerSec = Int(Double(bitrate) * 2.5 / 8.0)
+        let bitrate = self.abr.currentBitrate
+        let peakBytesPerSec = Int(Double(bitrate) * 2.0 / 8.0)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
@@ -372,6 +426,25 @@ private final class H264VideoEncoder: @unchecked Sendable {
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 5.0 as CFNumber)
         VTCompressionSessionPrepareToEncodeFrames(created)
         self.session = created
+    }
+
+    func observeCongestion(dropped: Bool, inFlight: Int, maxInFlight: Int) {
+        let nowNs = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        guard let session else {
+            lock.unlock()
+            return
+        }
+        let nextBitrate = abr.observe(dropped: dropped, inFlight: inFlight, maxInFlight: maxInFlight, nowNs: nowNs)
+        if let nextBitrate {
+            let peakBytesPerSec = Int(Double(nextBitrate) * 1.8 / 8.0)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: nextBitrate as CFNumber)
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [peakBytesPerSec, 1] as CFArray)
+            if dropped {
+                forceNextKeyframe = true
+            }
+        }
+        lock.unlock()
     }
 
     func requestKeyframe() {
@@ -455,6 +528,13 @@ private final class StreamOutputRelay: NSObject, SCStreamOutput, @unchecked Send
         let enc = h264Encoder
         lock.unlock()
         enc?.requestKeyframe()
+    }
+
+    func observeCongestion(dropped: Bool, inFlight: Int, maxInFlight: Int) {
+        lock.lock()
+        let enc = h264Encoder
+        lock.unlock()
+        enc?.observeCongestion(dropped: dropped, inFlight: inFlight, maxInFlight: maxInFlight)
     }
 
     func replaceEncoder(_ newEncoder: H264VideoEncoder?) {
@@ -735,6 +815,10 @@ public actor ScreenStreamer {
         outputRelay = nil
         activeState = (0, 0, 0, 0, 0, nil, nil, "h264")
         RemoteInputInjector.setActiveDisplay(CGMainDisplayID())
+    }
+
+    public func reportCongestion(dropped: Bool, inFlight: Int, maxInFlight: Int) {
+        outputRelay?.observeCongestion(dropped: dropped, inFlight: inFlight, maxInFlight: maxInFlight)
     }
 
     public func status() -> ScreenStreamStatusPayload {

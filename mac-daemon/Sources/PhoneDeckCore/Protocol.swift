@@ -5,6 +5,7 @@ public let phoneDeckProtocolVersion = 1
 
 /// Discriminator for all JSON-over-WebSocket messages.
 public enum MessageType: String, Codable, Sendable {
+    case authChallenge = "auth_challenge"
     case authRequest = "auth_request"
     case authOk = "auth_ok"
     case authError = "auth_error"
@@ -64,17 +65,38 @@ public struct WireEnvelope<Payload: Codable & Sendable>: Codable, Sendable {
     }
 }
 
+public struct AuthChallengePayload: Codable, Sendable, Equatable {
+    public let serverNonce: String
+    public let certFingerprint: String
+
+    public init(serverNonce: String, certFingerprint: String) {
+        self.serverNonce = serverNonce
+        self.certFingerprint = certFingerprint
+    }
+}
+
 public struct AuthRequestPayload: Codable, Sendable, Equatable {
     public let deviceId: String
     public let deviceName: String
     public let pin: String?
     public let token: String?
+    public let clientNonce: String?
+    public let clientProof: String?
 
-    public init(deviceId: String, deviceName: String, pin: String? = nil, token: String? = nil) {
+    public init(
+        deviceId: String,
+        deviceName: String,
+        pin: String? = nil,
+        token: String? = nil,
+        clientNonce: String? = nil,
+        clientProof: String? = nil
+    ) {
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.pin = pin
         self.token = token
+        self.clientNonce = clientNonce
+        self.clientProof = clientProof
     }
 }
 
@@ -86,6 +108,9 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
     public let eCoreCount: Int
     public let totalRamBytes: UInt64
     public let lanHost: String?
+    public let serverProof: String?
+    public let certFingerprint: String?
+    public let expiresAtMs: Int64?
 
     public init(
         token: String,
@@ -94,7 +119,10 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
         pCoreCount: Int,
         eCoreCount: Int,
         totalRamBytes: UInt64,
-        lanHost: String? = nil
+        lanHost: String? = nil,
+        serverProof: String? = nil,
+        certFingerprint: String? = nil,
+        expiresAtMs: Int64? = nil
     ) {
         self.token = token
         self.hostName = hostName
@@ -103,6 +131,9 @@ public struct AuthOkPayload: Codable, Sendable, Equatable {
         self.eCoreCount = eCoreCount
         self.totalRamBytes = totalRamBytes
         self.lanHost = lanHost
+        self.serverProof = serverProof
+        self.certFingerprint = certFingerprint
+        self.expiresAtMs = expiresAtMs
     }
 }
 

@@ -13,6 +13,10 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public private(set) var localIP: String = "127.0.0.1"
     public private(set) var port: UInt16
     public private(set) var usbOnly: Bool
+    public private(set) var liveClipboardSync: Bool
+    public private(set) var allowRemoteShell: Bool
+    public private(set) var tlsFingerprintHex: String = ""
+    public private(set) var tlsShortFingerprint: String = "TLS"
     public private(set) var activeAppName: String = "Finder"
     public private(set) var activeBundleId: String = ""
     public private(set) var activeProfileName: String = "Mac Deck"
@@ -49,10 +53,22 @@ public final class DaemonCoordinator: DeckServerDelegate {
         let profiles = ProfileStore()
         let sampler = TelemetrySampler(hardware: hw)
         let executor = ActionExecutor(profileStore: profiles)
-        let ws = WebSocketServer(port: port, usbOnly: usbOnly, authManager: auth, hardware: hw, actionExecutor: executor)
+        let liveClip = UserDefaults.standard.bool(forKey: "phonedeck.liveClipboardSync")
+        let allowShell = UserDefaults.standard.bool(forKey: "phonedeck.allowRemoteShell")
+        let ws = WebSocketServer(
+            port: port,
+            usbOnly: usbOnly,
+            liveClipboardSync: liveClip,
+            allowRemoteShell: allowShell,
+            authManager: auth,
+            hardware: hw,
+            actionExecutor: executor
+        )
 
         self.port = port
         self.usbOnly = usbOnly
+        self.liveClipboardSync = liveClip
+        self.allowRemoteShell = allowShell
         self.telemetryHz = max(1.0, min(20.0, telemetryHz))
         self.hardware = hw
         self.authManager = auth
@@ -66,6 +82,8 @@ public final class DaemonCoordinator: DeckServerDelegate {
     public func start() {
         Task { [weak self] in
             guard let self else { return }
+            self.tlsFingerprintHex = await server.tlsFingerprintHex
+            self.tlsShortFingerprint = await server.tlsShortFingerprint
             await refreshAuthState()
             await server.setDelegate(self)
             do {
@@ -118,6 +136,25 @@ public final class DaemonCoordinator: DeckServerDelegate {
             } catch {
                 self.serverError = error.localizedDescription
             }
+        }
+    }
+
+    public func setLiveClipboardSync(_ enabled: Bool) {
+        liveClipboardSync = enabled
+        UserDefaults.standard.set(enabled, forKey: "phonedeck.liveClipboardSync")
+        Task {
+            await server.setLiveClipboardSync(enabled)
+            let state = MacSystemControlBridge.currentState(includeClipboard: enabled)
+            self.lastSystemControlState = state
+            await server.broadcastSystemControlState(state)
+        }
+    }
+
+    public func setAllowRemoteShell(_ enabled: Bool) {
+        allowRemoteShell = enabled
+        UserDefaults.standard.set(enabled, forKey: "phonedeck.allowRemoteShell")
+        Task {
+            await server.setAllowRemoteShell(enabled)
         }
     }
 
@@ -273,7 +310,11 @@ public final class DaemonCoordinator: DeckServerDelegate {
     }
 
     public var pairingURI: String {
-        "phonedeck://\(pairingHost):\(port)?pin=\(pin)"
+        var uri = "phonedeck://\(pairingHost):\(port)?pin=\(pin)"
+        if !tlsFingerprintHex.isEmpty {
+            uri += "&fp=\(tlsFingerprintHex)"
+        }
+        return uri
     }
 
     // MARK: - DeckServerDelegate
@@ -428,7 +469,7 @@ public final class DaemonCoordinator: DeckServerDelegate {
                 if clientCount > 0 {
                     await self.server.broadcastTelemetry(sample)
                     _ = await MacMediaBridge.shared.refresh(forceSources: false)
-                    let sysState = MacSystemControlBridge.currentState()
+                    let sysState = MacSystemControlBridge.currentState(includeClipboard: self.liveClipboardSync)
                     if sysState != self.lastSystemControlState {
                         self.lastSystemControlState = sysState
                         await self.server.broadcastSystemControlState(sysState)

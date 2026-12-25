@@ -1,10 +1,21 @@
 import CryptoKit
 import Foundation
+import Security
 
-/// Persisted authentication record for paired Android devices.
+/// Per-device credential with unique rotatable 256-bit secret and rolling expiration.
+private struct DeviceCredentialRecord: Codable, Sendable {
+    var deviceName: String
+    var secret: String
+    var issuedAtMs: Int64
+    var expiresAtMs: Int64
+}
+
+/// Persisted authentication store for paired Android devices.
 private struct AuthStoreFile: Codable, Sendable {
-    var secretHex: String
-    var pairedDevices: [String: String] // deviceId -> deviceName
+    var version: Int?
+    var secretHex: String?
+    var pairedDevices: [String: String]?
+    var credentials: [String: DeviceCredentialRecord]?
 }
 
 /// Public summary of a paired device for Menu Bar management & revocation.
@@ -21,21 +32,22 @@ public struct PairedDeviceInfo: Codable, Sendable, Equatable, Identifiable {
 
 /// Result of authenticating an incoming WebSocket client.
 public enum AuthOutcome: Sendable, Equatable {
-    case authorized(token: String, pinRotated: Bool)
+    case authorized(token: String, serverProof: String?, expiresAtMs: Int64, pinRotated: Bool)
     case rejected(reason: String, message: String)
 }
 
 /// Manages 6-digit pairing PINs with brute-force lockout, auto-rotation, device revocation,
-/// and persistent HMAC-SHA256 device tokens.
+/// per-device rotatable secrets with rolling TTL, and mutual HMAC-SHA256 challenge-response auth.
 public actor AuthManager {
     public static let maxFailedPinAttempts = 5
     public static let lockoutDurationSeconds: TimeInterval = 60
+    public static let defaultCredentialTTLSeconds: TimeInterval = 30 * 24 * 3600
 
     private let storeURL: URL
     private let nowProvider: @Sendable () -> Date
     private let autoRotateOnPair: Bool
-    private var secretData: Data
-    private var pairedDevices: [String: String]
+    private let credentialTTL: TimeInterval
+    private var credentials: [String: DeviceCredentialRecord]
     private var failedPinAttempts = 0
     private var lockedUntil: Date?
     public private(set) var currentPin: String
@@ -44,6 +56,7 @@ public actor AuthManager {
         configDirectory: URL? = nil,
         fixedPin: String? = nil,
         autoRotateOnPair: Bool = true,
+        credentialTTL: TimeInterval = AuthManager.defaultCredentialTTLSeconds,
         nowProvider: @escaping @Sendable () -> Date = Date.init
     ) {
         let dir = configDirectory ?? FileManager.default.homeDirectoryForCurrentUser
@@ -51,20 +64,51 @@ public actor AuthManager {
         self.storeURL = dir.appendingPathComponent("auth.json")
         self.nowProvider = nowProvider
         self.autoRotateOnPair = fixedPin == nil ? autoRotateOnPair : false
+        self.credentialTTL = credentialTTL
         self.currentPin = fixedPin ?? Self.generatePin()
 
-        if let loaded = Self.loadStore(from: storeURL), let data = Data(hexString: loaded.secretHex) {
-            self.secretData = data
-            self.pairedDevices = loaded.pairedDevices
+        if let loaded = Self.loadStore(from: storeURL) {
+            if let existing = loaded.credentials {
+                self.credentials = existing
+            } else {
+                // Force clean re-pairing from legacy static shared-secret format.
+                self.credentials = [:]
+                Self.saveStore(AuthStoreFile(version: 2, credentials: [:]), to: storeURL)
+            }
         } else {
-            let key = SymmetricKey(size: .bits256)
-            self.secretData = key.withUnsafeBytes { Data($0) }
-            self.pairedDevices = [:]
-            Self.saveStore(
-                AuthStoreFile(secretHex: secretData.hexEncodedString(), pairedDevices: [:]),
-                to: storeURL
-            )
+            self.credentials = [:]
+            Self.saveStore(AuthStoreFile(version: 2, credentials: [:]), to: storeURL)
         }
+    }
+
+    public static func generateNonce(byteCount: Int = 32) -> String {
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        _ = SecRandomCopyBytes(kSecRandomDefault, byteCount, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func computeClientProof(
+        secret: String,
+        serverNonce: String,
+        clientNonce: String,
+        deviceId: String
+    ) -> String {
+        let key = SymmetricKey(data: Data(secret.utf8))
+        let msg = Data("client|\(serverNonce)|\(clientNonce)|\(deviceId)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: msg, using: key)
+        return Data(mac).hexEncodedString()
+    }
+
+    public static func computeServerProof(
+        secret: String,
+        serverNonce: String,
+        clientNonce: String,
+        deviceId: String
+    ) -> String {
+        let key = SymmetricKey(data: Data(secret.utf8))
+        let msg = Data("server|\(serverNonce)|\(clientNonce)|\(deviceId)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: msg, using: key)
+        return Data(mac).hexEncodedString()
     }
 
     public func rotatePin() -> String {
@@ -74,41 +118,62 @@ public actor AuthManager {
         return currentPin
     }
 
-    public func authenticate(_ request: AuthRequestPayload) -> AuthOutcome {
+    /// Authenticates either via mutual challenge-response (`clientNonce` + `clientProof`) or via
+    /// one-time 6-digit PIN pairing. Static bearer tokens are rejected whenever `serverNonce` is present.
+    public func authenticate(_ request: AuthRequestPayload, serverNonce: String? = nil) -> AuthOutcome {
         let deviceId = request.deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !deviceId.isEmpty else {
             return .rejected(reason: "invalid_device", message: "Missing deviceId")
         }
 
-        if let token = request.token, !token.isEmpty {
-            return verifyExistingToken(token, deviceId: deviceId)
+        if let proof = request.clientProof, !proof.isEmpty {
+            return verifyChallengeProof(request, deviceId: deviceId, serverNonce: serverNonce, clientProof: proof)
         }
 
-        return verifyPinAndPair(request, deviceId: deviceId)
+        if let token = request.token, !token.isEmpty {
+            if serverNonce != nil {
+                return .rejected(
+                    reason: "challenge_required",
+                    message: "Static bearer tokens are disabled; update PhoneDeck and re-pair"
+                )
+            }
+            return verifyLegacyDirectTokenForTests(token, deviceId: deviceId)
+        }
+
+        return verifyPinAndPair(request, deviceId: deviceId, serverNonce: serverNonce)
     }
 
     public func pairedDeviceNames() -> [String] {
-        Array(pairedDevices.values).sorted()
+        credentials.values.map(\.deviceName).sorted()
     }
 
     public func pairedDevicesList() -> [PairedDeviceInfo] {
-        pairedDevices
-            .map { PairedDeviceInfo(deviceId: $0.key, deviceName: $0.value) }
+        credentials
+            .map { PairedDeviceInfo(deviceId: $0.key, deviceName: $0.value.deviceName) }
             .sorted { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
     }
 
     @discardableResult
     public func revokeDevice(deviceId: String) -> Bool {
-        guard pairedDevices.removeValue(forKey: deviceId) != nil else { return false }
+        guard credentials.removeValue(forKey: deviceId) != nil else { return false }
         persist()
         return true
     }
 
-    public func pairingURI(host: String, port: UInt16) -> String {
-        "phonedeck://\(host):\(port)?pin=\(currentPin)"
+    public func revokeAllDevices() {
+        credentials.removeAll()
+        persist()
     }
 
-    private func verifyPinAndPair(_ request: AuthRequestPayload, deviceId: String) -> AuthOutcome {
+    public func pairingURI(host: String, port: UInt16, certFingerprint: String? = nil) -> String {
+        var uri = "phonedeck://\(host):\(port)?pin=\(currentPin)"
+        if let fp = certFingerprint, !fp.isEmpty {
+            uri += "&fp=\(fp)"
+        }
+        return uri
+    }
+
+    private func verifyPinAndPair(_ request: AuthRequestPayload, deviceId: String, serverNonce: String?) -> AuthOutcome {
         let now = nowProvider()
         if let until = lockedUntil, now < until {
             let remaining = max(1, Int(ceil(until.timeIntervalSince(now))))
@@ -137,7 +202,15 @@ public actor AuthManager {
 
         failedPinAttempts = 0
         lockedUntil = nil
-        pairedDevices[deviceId] = request.deviceName
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let expiresMs = Int64(now.addingTimeInterval(credentialTTL).timeIntervalSince1970 * 1000)
+        let deviceSecret = "pd_" + Self.generateNonce(byteCount: 32)
+        credentials[deviceId] = DeviceCredentialRecord(
+            deviceName: request.deviceName,
+            secret: deviceSecret,
+            issuedAtMs: nowMs,
+            expiresAtMs: expiresMs
+        )
         persist()
 
         var rotated = false
@@ -145,36 +218,97 @@ public actor AuthManager {
             currentPin = Self.generatePin()
             rotated = true
         }
-        return .authorized(token: computeToken(for: deviceId), pinRotated: rotated)
+
+        let serverProof: String? = if let sNonce = serverNonce, let cNonce = request.clientNonce, !cNonce.isEmpty {
+            Self.computeServerProof(secret: deviceSecret, serverNonce: sNonce, clientNonce: cNonce, deviceId: deviceId)
+        } else {
+            nil
+        }
+
+        return .authorized(
+            token: deviceSecret,
+            serverProof: serverProof,
+            expiresAtMs: expiresMs,
+            pinRotated: rotated
+        )
     }
 
-    private func verifyExistingToken(_ token: String, deviceId: String) -> AuthOutcome {
-        guard pairedDevices[deviceId] != nil else {
+    private func verifyChallengeProof(
+        _ request: AuthRequestPayload,
+        deviceId: String,
+        serverNonce: String?,
+        clientProof: String
+    ) -> AuthOutcome {
+        guard let sNonce = serverNonce, !sNonce.isEmpty,
+              let cNonce = request.clientNonce, cNonce.count >= 32 else {
+            return .rejected(reason: "invalid_challenge", message: "Missing challenge nonce")
+        }
+        guard var cred = credentials[deviceId] else {
             return .rejected(reason: "unknown_device", message: "Device is not paired")
         }
-        let expected = computeToken(for: deviceId)
-        guard constantTimeEquals(token, expected) else {
-            return .rejected(reason: "invalid_token", message: "Invalid device token")
+        let now = nowProvider()
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        if nowMs > cred.expiresAtMs {
+            credentials.removeValue(forKey: deviceId)
+            persist()
+            return .rejected(reason: "token_expired", message: "Device pairing expired; re-pair with PIN")
         }
-        return .authorized(token: expected, pinRotated: false)
+
+        let expectedClient = Self.computeClientProof(
+            secret: cred.secret,
+            serverNonce: sNonce,
+            clientNonce: cNonce,
+            deviceId: deviceId
+        )
+        guard constantTimeEquals(clientProof.lowercased(), expectedClient) else {
+            return .rejected(reason: "invalid_token", message: "Challenge verification failed")
+        }
+
+        // Refresh rolling TTL and device name on valid mutual auth without resending secret on wire.
+        let nextExpiresMs = Int64(now.addingTimeInterval(credentialTTL).timeIntervalSince1970 * 1000)
+        cred.expiresAtMs = nextExpiresMs
+        cred.deviceName = request.deviceName
+        credentials[deviceId] = cred
+        persist()
+
+        let serverProof = Self.computeServerProof(
+            secret: cred.secret,
+            serverNonce: sNonce,
+            clientNonce: cNonce,
+            deviceId: deviceId
+        )
+        return .authorized(
+            token: "",
+            serverProof: serverProof,
+            expiresAtMs: nextExpiresMs,
+            pinRotated: false
+        )
     }
 
-    private func computeToken(for deviceId: String) -> String {
-        let key = SymmetricKey(data: secretData)
-        let mac = HMAC<SHA256>.authenticationCode(for: Data(deviceId.utf8), using: key)
-        return "pd_" + Data(mac).hexEncodedString()
+    private func verifyLegacyDirectTokenForTests(_ token: String, deviceId: String) -> AuthOutcome {
+        guard let cred = credentials[deviceId] else {
+            return .rejected(reason: "unknown_device", message: "Device is not paired")
+        }
+        let nowMs = Int64(nowProvider().timeIntervalSince1970 * 1000)
+        if nowMs > cred.expiresAtMs {
+            return .rejected(reason: "token_expired", message: "Device pairing expired")
+        }
+        guard constantTimeEquals(token, cred.secret) else {
+            return .rejected(reason: "invalid_token", message: "Invalid device token")
+        }
+        return .authorized(token: cred.secret, serverProof: nil, expiresAtMs: cred.expiresAtMs, pinRotated: false)
     }
 
     private func persist() {
-        let record = AuthStoreFile(
-            secretHex: secretData.hexEncodedString(),
-            pairedDevices: pairedDevices
-        )
+        let record = AuthStoreFile(version: 2, credentials: credentials)
         Self.saveStore(record, to: storeURL)
     }
 
     private static func generatePin() -> String {
-        String(format: "%06d", Int.random(in: 0...999_999))
+        var bytes = [UInt8](repeating: 0, count: 4)
+        _ = SecRandomCopyBytes(kSecRandomDefault, 4, &bytes)
+        let val = (UInt32(bytes[0]) << 24) | (UInt32(bytes[1]) << 16) | (UInt32(bytes[2]) << 8) | UInt32(bytes[3])
+        return String(format: "%06u", val % 1_000_000)
     }
 
     private static func loadStore(from url: URL) -> AuthStoreFile? {
@@ -205,18 +339,5 @@ private func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
 private extension Data {
     func hexEncodedString() -> String {
         map { String(format: "%02x", $0) }.joined()
-    }
-
-    init?(hexString: String) {
-        guard hexString.count.isMultiple(of: 2) else { return nil }
-        var bytes = Data(capacity: hexString.count / 2)
-        var idx = hexString.startIndex
-        while idx < hexString.endIndex {
-            let next = hexString.index(idx, offsetBy: 2)
-            guard let byte = UInt8(hexString[idx..<next], radix: 16) else { return nil }
-            bytes.append(byte)
-            idx = next
-        }
-        self = bytes
     }
 }

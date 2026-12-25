@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 
@@ -30,6 +31,9 @@ private final class ClientSession: @unchecked Sendable {
     var wantsScreenStream = false
     var deviceId = ""
     var deviceName = ""
+    var serverNonce: String? = AuthManager.generateNonce()
+    var challengeSent = false
+    var lastAccessibilityNoticeNs: UInt64 = 0
 
     init(connection: NWConnection) {
         self.connection = connection
@@ -73,28 +77,41 @@ private final class VideoFrameBroadcaster: @unchecked Sendable {
         lock.unlock()
     }
 
-    func broadcast(_ data: Data, onRequestKeyframe: @escaping @Sendable () -> Void) {
+    func broadcast(
+        _ data: Data,
+        onRequestKeyframe: @escaping @Sendable () -> Void,
+        onCongestion: @escaping @Sendable (_ dropped: Bool, _ inFlight: Int, _ maxInFlight: Int) -> Void
+    ) {
         sendQueue.async { [weak self] in
-            self?.sendOrdered(data, onRequestKeyframe: onRequestKeyframe)
+            self?.sendOrdered(data, onRequestKeyframe: onRequestKeyframe, onCongestion: onCongestion)
         }
     }
 
-    private func sendOrdered(_ data: Data, onRequestKeyframe: @escaping @Sendable () -> Void) {
+    private func sendOrdered(
+        _ data: Data,
+        onRequestKeyframe: @escaping @Sendable () -> Void,
+        onCongestion: @escaping @Sendable (_ dropped: Bool, _ inFlight: Int, _ maxInFlight: Int) -> Void
+    ) {
         let isH264 = BinaryFrameCodec.isH264Packet(data)
         let isKeyframe = BinaryFrameCodec.isKeyframePacket(data)
         let maxInFlight = isH264 ? 8 : 2
         let nowNs = DispatchTime.now().uptimeNanoseconds
         var shouldRequestKey = false
+        var droppedAny = false
+        var peakInFlight = 0
         var sends: [(UUID, NWConnection)] = []
 
         lock.lock()
         for (sessionId, target) in targets {
+            peakInFlight = max(peakInFlight, target.inFlight)
             if isH264 {
                 if target.needsKeyframe && !isKeyframe {
+                    droppedAny = true
                     continue
                 }
                 if target.inFlight >= maxInFlight {
                     if !isKeyframe {
+                        droppedAny = true
                         target.needsKeyframe = true
                         if nowNs - target.lastKeyframeRequestNs >= 500_000_000 {
                             target.lastKeyframeRequestNs = nowNs
@@ -107,10 +124,12 @@ private final class VideoFrameBroadcaster: @unchecked Sendable {
                     target.needsKeyframe = false
                 }
             } else if target.inFlight >= maxInFlight {
+                droppedAny = true
                 continue
             }
 
             target.inFlight += 1
+            peakInFlight = max(peakInFlight, target.inFlight)
             sends.append((sessionId, target.connection))
         }
         lock.unlock()
@@ -126,6 +145,10 @@ private final class VideoFrameBroadcaster: @unchecked Sendable {
                     self?.decrementInFlight(sessionId: sessionId)
                 }
             )
+        }
+
+        if isH264 {
+            onCongestion(droppedAny, peakInFlight, maxInFlight)
         }
 
         if shouldRequestKey {
@@ -184,6 +207,9 @@ private actor FileHashGate {
 public actor WebSocketServer {
     public let port: UInt16
     public private(set) var usbOnly: Bool
+    public private(set) var liveClipboardSync: Bool
+    public private(set) var allowRemoteShell: Bool
+    private let tlsIdentity: TLSIdentityBundle?
     private let authManager: AuthManager
     private let hardware: HostHardwareInfo
     private let actionExecutor: ActionExecutor
@@ -202,15 +228,40 @@ public actor WebSocketServer {
     public init(
         port: UInt16 = 7742,
         usbOnly: Bool = false,
+        liveClipboardSync: Bool = false,
+        allowRemoteShell: Bool = false,
+        tlsConfigDirectory: URL? = nil,
         authManager: AuthManager,
         hardware: HostHardwareInfo,
         actionExecutor: ActionExecutor
     ) {
         self.port = port
         self.usbOnly = usbOnly
+        self.liveClipboardSync = liveClipboardSync
+        self.allowRemoteShell = allowRemoteShell
         self.authManager = authManager
         self.hardware = hardware
         self.actionExecutor = actionExecutor
+        self.tlsIdentity = try? TLSIdentityManager.loadOrCreate(
+            configDirectory: tlsConfigDirectory,
+            hostName: hardware.hostName
+        )
+    }
+
+    public var tlsFingerprintHex: String {
+        tlsIdentity?.fingerprintHex ?? ""
+    }
+
+    public var tlsShortFingerprint: String {
+        tlsIdentity?.shortFingerprint ?? "NO-TLS"
+    }
+
+    public func setLiveClipboardSync(_ enabled: Bool) {
+        liveClipboardSync = enabled
+    }
+
+    public func setAllowRemoteShell(_ enabled: Bool) {
+        allowRemoteShell = enabled
     }
 
     public func setDelegate(_ delegate: DeckServerDelegate) {
@@ -221,12 +272,16 @@ public actor WebSocketServer {
         listener?.cancel()
         listener = nil
 
+        guard let tlsIdentity else {
+            throw TLSIdentityError.missingIdentity
+        }
+
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
         wsOptions.maximumMessageSize = 4 * 1024 * 1024
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
-        let params = NWParameters(tls: nil, tcp: tcpOptions)
+        let params = NWParameters(tls: tlsIdentity.makeServerTLSOptions(), tcp: tcpOptions)
         params.allowLocalEndpointReuse = true
         params.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
 
@@ -327,6 +382,8 @@ public actor WebSocketServer {
 
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
+            case .ready:
+                Task { await self?.sendAuthChallengeIfNeeded(for: session.id) }
             case .failed, .cancelled:
                 Task { await self?.removeSession(id: session.id) }
             default:
@@ -335,6 +392,25 @@ public actor WebSocketServer {
         }
         connection.start(queue: networkQueue)
         scheduleReceive(for: session)
+    }
+
+    private func sendAuthChallengeIfNeeded(for sessionId: UUID) {
+        guard let session = sessions[sessionId],
+              !session.challengeSent,
+              let nonce = session.serverNonce else {
+            return
+        }
+        session.challengeSent = true
+        send(
+            WireEnvelope(
+                type: .authChallenge,
+                payload: AuthChallengePayload(
+                    serverNonce: nonce,
+                    certFingerprint: tlsFingerprintHex
+                )
+            ),
+            to: session
+        )
     }
 
     private func scheduleReceive(for session: ClientSession) {
@@ -506,8 +582,14 @@ public actor WebSocketServer {
             send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: "invalid_payload", message: "Malformed auth_request")), to: session)
             return
         }
-        switch await authManager.authenticate(env.payload) {
-        case .authorized(let token, let pinRotated):
+        guard let activeNonce = session.serverNonce else {
+            send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: "challenge_expired", message: "Challenge already used; reconnect")), to: session)
+            return
+        }
+        // Single-use nonce: rotate immediately if auth fails so replaying an auth_request never succeeds.
+        session.serverNonce = nil
+        switch await authManager.authenticate(env.payload, serverNonce: activeNonce) {
+        case .authorized(let token, let serverProof, let expiresAtMs, let pinRotated):
             session.authenticated = true
             session.deviceId = env.payload.deviceId
             session.deviceName = env.payload.deviceName
@@ -518,14 +600,18 @@ public actor WebSocketServer {
                 pCoreCount: hardware.pCoreCount,
                 eCoreCount: hardware.eCoreCount,
                 totalRamBytes: hardware.totalRamBytes,
-                lanHost: usbOnly ? nil : HostHardwareInfo.detectLocalIPv4()
+                lanHost: usbOnly ? nil : HostHardwareInfo.detectLocalIPv4(),
+                serverProof: serverProof,
+                certFingerprint: tlsFingerprintHex,
+                expiresAtMs: expiresAtMs
             )
             send(WireEnvelope(type: .authOk, payload: okPayload), to: session)
             if let snapshot = await delegate?.currentSnapshot() {
                 send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
             }
             _ = await MacMediaBridge.shared.refresh(forceSources: true)
-            let sysState = await MainActor.run { MacSystemControlBridge.currentState() }
+            let includeClip = liveClipboardSync
+            let sysState = await MainActor.run { MacSystemControlBridge.currentState(includeClipboard: includeClip) }
             send(WireEnvelope(type: .systemControlState, payload: sysState), to: session)
             let sessionId = session.id
             let hostName = hardware.hostName
@@ -538,7 +624,10 @@ public actor WebSocketServer {
             }
 
         case .rejected(let reason, let message):
+            let nextNonce = AuthManager.generateNonce()
+            session.serverNonce = nextNonce
             send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: reason, message: message)), to: session)
+            send(WireEnvelope(type: .authChallenge, payload: AuthChallengePayload(serverNonce: nextNonce, certFingerprint: tlsFingerprintHex)), to: session)
         }
     }
 
@@ -615,9 +704,15 @@ public actor WebSocketServer {
         let broadcaster = videoBroadcaster
         let streamer = screenStreamer
         let status = await screenStreamer.start(config: config) { framePacket in
-            broadcaster.broadcast(framePacket) {
-                Task { await streamer.requestKeyframe() }
-            }
+            broadcaster.broadcast(
+                framePacket,
+                onRequestKeyframe: {
+                    Task { await streamer.requestKeyframe() }
+                },
+                onCongestion: { dropped, inFlight, maxInFlight in
+                    Task { await streamer.reportCongestion(dropped: dropped, inFlight: inFlight, maxInFlight: maxInFlight) }
+                }
+            )
         }
         send(WireEnvelope(type: .screenStreamStatus, payload: status), to: session)
     }
@@ -649,7 +744,32 @@ public actor WebSocketServer {
     private func handleRemoteInput(_ data: Data, from session: ClientSession) async {
         guard let env = try? decoder.decode(WireEnvelope<RemoteInputPayload>.self, from: data) else { return }
         let ok = await RemoteInputInjector.inject(env.payload)
-        guard ok, env.payload.kind == "click" || env.payload.kind == "double_click" else { return }
+        if !ok {
+            if !PermissionChecker.isAccessibilityTrusted() {
+                let nowNs = DispatchTime.now().uptimeNanoseconds
+                if nowNs - session.lastAccessibilityNoticeNs >= 3_000_000_000 {
+                    session.lastAccessibilityNoticeNs = nowNs
+                    send(
+                        WireEnvelope(
+                            type: .actionResult,
+                            payload: ActionResultPayload(
+                                requestId: UUID().uuidString,
+                                actionId: "permission.accessibility",
+                                ok: false,
+                                message: "Grant Accessibility permission on Mac for remote clicks & typing",
+                                durationMs: 0
+                            )
+                        ),
+                        to: session
+                    )
+                    if let snapshot = await delegate?.currentSnapshot() {
+                        send(WireEnvelope(type: .stateSnapshot, payload: snapshot), to: session)
+                    }
+                }
+            }
+            return
+        }
+        guard env.payload.kind == "click" || env.payload.kind == "double_click" else { return }
         let sessionId = session.id
         let payload = env.payload
         Task { [weak self] in
@@ -707,8 +827,9 @@ public actor WebSocketServer {
         guard let env = try? decoder.decode(WireEnvelope<SystemControlPayload>.self, from: data) else { return }
         let sessionId = session.id
         let req = env.payload
+        let includeClip = liveClipboardSync
         Task { [weak self] in
-            let res = await MacSystemControlBridge.execute(req)
+            let res = await MacSystemControlBridge.execute(req, includeClipboard: includeClip)
             await self?.broadcastSystemControlState(res.state)
             if req.op != "set_volume" && req.op != "set_brightness" && req.op != "query" {
                 await self?.sendToSession(
@@ -732,7 +853,50 @@ public actor WebSocketServer {
         guard let env = try? decoder.decode(WireEnvelope<RunShellPayload>.self, from: data) else { return }
         let sessionId = session.id
         let req = env.payload
+        guard allowRemoteShell else {
+            send(
+                WireEnvelope(
+                    type: .shellOutput,
+                    payload: ShellOutputPayload(
+                        requestId: req.requestId,
+                        command: req.command,
+                        exitCode: 126,
+                        output: "Remote shell is disabled. Enable 'Allow remote shell' in the Mac Menu Bar.",
+                        durationMs: 0
+                    )
+                ),
+                to: session
+            )
+            return
+        }
+        let deviceName = session.deviceName.isEmpty ? "Paired phone" : session.deviceName
         Task { [weak self] in
+            let approved = await MainActor.run { () -> Bool in
+                NSApp.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Allow shell command from \(deviceName)?"
+                alert.informativeText = req.command
+                alert.addButton(withTitle: "Run")
+                alert.addButton(withTitle: "Deny")
+                return alert.runModal() == .alertFirstButtonReturn
+            }
+            guard approved else {
+                await self?.sendToSession(
+                    sessionId,
+                    envelope: WireEnvelope(
+                        type: .shellOutput,
+                        payload: ShellOutputPayload(
+                            requestId: req.requestId,
+                            command: req.command,
+                            exitCode: 126,
+                            output: "Command denied on Mac.",
+                            durationMs: 0
+                        )
+                    )
+                )
+                return
+            }
             let output = await DevToolsBridge.runInteractiveShell(
                 requestId: req.requestId,
                 command: req.command,

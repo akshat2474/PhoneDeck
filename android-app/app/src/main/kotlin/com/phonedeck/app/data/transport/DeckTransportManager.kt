@@ -7,6 +7,7 @@ import android.view.Surface
 import androidx.compose.ui.graphics.ImageBitmap
 import com.phonedeck.app.data.protocol.ActionInvokePayload
 import com.phonedeck.app.data.protocol.ActionResultPayload
+import com.phonedeck.app.data.protocol.AuthChallengePayload
 import com.phonedeck.app.data.protocol.AuthOkPayload
 import com.phonedeck.app.data.protocol.AuthRequestPayload
 import com.phonedeck.app.data.protocol.BrowserTabItem
@@ -254,6 +255,11 @@ class DeckTransportManager(context: Context) {
     private var targetHost: String = tokenStore.lastHost
     private var targetPort: Int = tokenStore.lastPort
     private var pendingPin: String? = null
+    private var pendingCertFingerprint: String? = null
+    private var observedCertFingerprint: String? = null
+    private var pendingServerNonce: String? = null
+    private var pendingClientNonce: String? = null
+    private var pendingReconnectSecret: String? = null
     private var activeDisplayIndex: Int = 0
     private var activeWindowId: Long? = null
     private var latestTabRequestId: String? = null
@@ -299,6 +305,7 @@ class DeckTransportManager(context: Context) {
             host = parsed.host,
             port = parsed.port,
             pin = parsed.pin,
+            certFingerprint = parsed.certFingerprint,
             allowFallback = false,
             tokenOverride = if (parsed.pin == null) tokenStore.readToken() else null
         )
@@ -341,6 +348,7 @@ class DeckTransportManager(context: Context) {
             host = USB_LOOPBACK_HOST,
             port = device.port,
             pin = null,
+            certFingerprint = device.certFingerprint,
             allowFallback = false,
             tokenOverride = savedToken,
             useFastUsbProbe = true
@@ -396,6 +404,7 @@ class DeckTransportManager(context: Context) {
         host: String,
         port: Int = DEFAULT_PORT,
         pin: String? = null,
+        certFingerprint: String? = null,
         allowFallback: Boolean = false,
         tokenOverride: String? = tokenStore.readToken()
     ) {
@@ -408,6 +417,9 @@ class DeckTransportManager(context: Context) {
 
         val trimmedHost = host.trim()
         val transport = if (trimmedHost == USB_LOOPBACK_HOST) "USB" else "Wi-Fi"
+        val resolvedFp = certFingerprint ?: tokenStore.listSavedDevices()
+            .firstOrNull { SavedDeviceRegistry.sanitizeLanHost(it.lanHost) == trimmedHost }
+            ?.certFingerprint
         _deckState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTING,
@@ -415,7 +427,7 @@ class DeckTransportManager(context: Context) {
                 port = port,
                 transportLabel = transport,
                 connectingDeviceId = null,
-                connectionStatusDetail = "Connecting to $trimmedHost:$port...",
+                connectionStatusDetail = "Connecting securely to $trimmedHost:$port...",
                 authError = null,
                 demoMode = false
             )
@@ -425,6 +437,7 @@ class DeckTransportManager(context: Context) {
             host = trimmedHost,
             port = port,
             pin = pin,
+            certFingerprint = resolvedFp,
             allowFallback = allowFallback,
             tokenOverride = tokenOverride,
             useFastUsbProbe = false
@@ -435,6 +448,7 @@ class DeckTransportManager(context: Context) {
         host: String,
         port: Int,
         pin: String?,
+        certFingerprint: String?,
         allowFallback: Boolean,
         tokenOverride: String?,
         useFastUsbProbe: Boolean
@@ -442,14 +456,32 @@ class DeckTransportManager(context: Context) {
         targetHost = host.trim()
         targetPort = port
         pendingPin = pin?.trim()?.takeIf { it.isNotEmpty() }
+        pendingCertFingerprint = certFingerprint?.trim()?.lowercase()?.takeIf { it.length == 64 }
+        observedCertFingerprint = null
+        pendingServerNonce = null
+        pendingClientNonce = null
+        pendingReconnectSecret = if (pendingPin == null) tokenOverride?.takeIf { it.isNotBlank() } else null
 
-        val req = Request.Builder().url("ws://$targetHost:$targetPort").build()
-        val httpClient = if (useFastUsbProbe) usbProbeClient else client
-        socket = httpClient.newWebSocket(req, createSocketListener(allowFallback, tokenOverride))
+        val req = Request.Builder().url("wss://$targetHost:$targetPort").build()
+        val baseClient = if (useFastUsbProbe) usbProbeClient else client
+        val pinnedClient = PinnedTlsConfig.buildPinnedClient(
+            baseClient = baseClient,
+            expectedFingerprintHex = pendingCertFingerprint
+        ) { observed ->
+            observedCertFingerprint = observed
+        }
+        socket = pinnedClient.newWebSocket(req, createSocketListener(allowFallback, tokenOverride))
     }
 
     fun submitPin(pin: String, host: String, port: Int) {
-        connect(host = host, port = port, pin = pin, allowFallback = false, tokenOverride = null)
+        connect(
+            host = host,
+            port = port,
+            pin = pin,
+            certFingerprint = pendingCertFingerprint ?: observedCertFingerprint,
+            allowFallback = false,
+            tokenOverride = null
+        )
     }
 
     fun invokeAction(action: DeckAction) {
@@ -924,13 +956,7 @@ class DeckTransportManager(context: Context) {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (webSocket !== socket) return
             reconnectAttempt = 0
-            val authPayload = AuthRequestPayload(
-                deviceId = tokenStore.deviceId,
-                deviceName = deviceName,
-                pin = pendingPin,
-                token = if (pendingPin == null) tokenOverride else null
-            )
-            webSocket.send(ProtocolCodec.encode("auth_request", authPayload))
+            // Server sends `auth_challenge` immediately upon TLS 1.3 handshake ready.
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -945,6 +971,22 @@ class DeckTransportManager(context: Context) {
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (webSocket !== socket) return
+            val isCertMismatch = generateSequence(t) { it.cause }.any {
+                it.message?.contains("certificate mismatch", ignoreCase = true) == true ||
+                    it is javax.net.ssl.SSLPeerUnverifiedException
+            }
+            if (isCertMismatch) {
+                activePlan = null
+                _deckState.update {
+                    it.copy(
+                        phase = ConnectionPhase.DISCONNECTED,
+                        connectingDeviceId = null,
+                        connectionStatusDetail = null,
+                        authError = "TLS certificate mismatch on $targetHost. Remove and re-pair if you reinstalled PhoneDeck on Mac."
+                    )
+                }
+                return
+            }
             handleSocketClosed(allowFallback = allowFallback)
         }
 
@@ -995,6 +1037,10 @@ class DeckTransportManager(context: Context) {
     }
 
     private fun handleAuthOrControlMessage(msg: IncomingMessage): Boolean = when (msg) {
+        is IncomingMessage.AuthChallenge -> {
+            handleAuthChallenge(msg.payload)
+            true
+        }
         is IncomingMessage.AuthOk -> {
             handleAuthOk(msg.payload)
             true
@@ -1135,7 +1181,88 @@ class DeckTransportManager(context: Context) {
         }
     }
 
+    private fun handleAuthChallenge(payload: AuthChallengePayload) {
+        val observedFp = observedCertFingerprint
+        if (!observedFp.isNullOrBlank() &&
+            payload.certFingerprint.isNotBlank() &&
+            !MutualAuthCrypto.constantTimeEquals(observedFp, payload.certFingerprint.lowercase())
+        ) {
+            socket?.cancel()
+            socket = null
+            activePlan = null
+            _deckState.update {
+                it.copy(
+                    phase = ConnectionPhase.DISCONNECTED,
+                    connectingDeviceId = null,
+                    connectionStatusDetail = null,
+                    authError = "Mac TLS fingerprint mismatch during handshake"
+                )
+            }
+            return
+        }
+
+        val serverNonce = payload.serverNonce
+        val clientNonce = MutualAuthCrypto.generateNonce()
+        pendingServerNonce = serverNonce
+        pendingClientNonce = clientNonce
+
+        val pin = pendingPin
+        val secret = pendingReconnectSecret
+        val authPayload = when {
+            !pin.isNullOrBlank() -> AuthRequestPayload(
+                deviceId = tokenStore.deviceId,
+                deviceName = deviceName,
+                pin = pin,
+                clientNonce = clientNonce
+            )
+            !secret.isNullOrBlank() -> AuthRequestPayload(
+                deviceId = tokenStore.deviceId,
+                deviceName = deviceName,
+                clientNonce = clientNonce,
+                clientProof = MutualAuthCrypto.computeClientProof(
+                    secret = secret,
+                    serverNonce = serverNonce,
+                    clientNonce = clientNonce,
+                    deviceId = tokenStore.deviceId
+                )
+            )
+            else -> AuthRequestPayload(
+                deviceId = tokenStore.deviceId,
+                deviceName = deviceName,
+                clientNonce = clientNonce
+            )
+        }
+        socket?.send(ProtocolCodec.encode("auth_request", authPayload))
+    }
+
     private fun handleAuthOk(payload: AuthOkPayload) {
+        val effectiveSecret = payload.token.ifEmpty { pendingReconnectSecret.orEmpty() }
+        val sNonce = pendingServerNonce
+        val cNonce = pendingClientNonce
+        if (!sNonce.isNullOrBlank() && !cNonce.isNullOrBlank() && effectiveSecret.isNotBlank()) {
+            val expectedServerProof = MutualAuthCrypto.computeServerProof(
+                secret = effectiveSecret,
+                serverNonce = sNonce,
+                clientNonce = cNonce,
+                deviceId = tokenStore.deviceId
+            )
+            val actualProof = payload.serverProof.orEmpty().lowercase()
+            if (actualProof.isEmpty() || !MutualAuthCrypto.constantTimeEquals(actualProof, expectedServerProof)) {
+                socket?.cancel()
+                socket = null
+                activePlan = null
+                _deckState.update {
+                    it.copy(
+                        phase = ConnectionPhase.DISCONNECTED,
+                        connectingDeviceId = null,
+                        connectionStatusDetail = null,
+                        authError = "Mac identity verification failed (server proof invalid)"
+                    )
+                }
+                return
+            }
+        }
+
         val plan = activePlan
         if (plan != null && plan.attemptingUsb && !matchesSelectedSavedMac(plan.device, payload.hostName)) {
             socket?.cancel()
@@ -1161,14 +1288,23 @@ class DeckTransportManager(context: Context) {
             ?: SavedDeviceRegistry.sanitizeLanHost(targetHost)
             ?: SavedDeviceRegistry.sanitizeLanHost(plan?.device?.lanHost)
 
-        tokenStore.saveConnection(host = targetHost, port = targetPort, token = payload.token)
+        val resolvedToken = payload.token.ifEmpty { pendingReconnectSecret.orEmpty() }
+        val pinnedFp = observedCertFingerprint
+            ?: payload.certFingerprint?.takeIf { it.isNotBlank() }
+            ?: pendingCertFingerprint
+            ?: plan?.device?.certFingerprint
+
+        if (resolvedToken.isNotBlank()) {
+            tokenStore.saveConnection(host = targetHost, port = targetPort, token = resolvedToken)
+        }
         val updatedDevices = tokenStore.upsertSavedDevice(
             hostName = payload.hostName,
             chipName = payload.chipName,
             lanHost = resolvedLanHost,
             port = targetPort,
             lastTransport = if (targetHost == USB_LOOPBACK_HOST) "USB" else "LAN",
-            token = payload.token
+            token = resolvedToken,
+            certFingerprint = pinnedFp
         )
 
         _deckState.update {
@@ -1229,6 +1365,7 @@ class DeckTransportManager(context: Context) {
             host = candidate.host,
             port = candidate.port,
             pin = null,
+            certFingerprint = plan.device.certFingerprint,
             allowFallback = false,
             tokenOverride = plan.token,
             useFastUsbProbe = false

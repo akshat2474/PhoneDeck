@@ -122,6 +122,7 @@ fun MacScreenView(
     frameFlow: StateFlow<ScreenVideoFrame?>,
     statsFlow: StateFlow<ScreenStreamStats>,
     streamStatus: ScreenStreamStatusPayload,
+    accessibilityGranted: Boolean = true,
     preferredFps: Int,
     textInputFocus: TextInputFocusEvent,
     macWindows: List<MacWindowItem>,
@@ -328,6 +329,34 @@ fun MacScreenView(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Start stream", fontFamily = DeckFonts.Interface, fontWeight = FontWeight.Medium, fontSize = 13.sp)
                 }
+            }
+        }
+
+        if (!accessibilityGranted) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xE618181D))
+                    .border(1.dp, DeckColors.SignalRed.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(DeckColors.SignalRed)
+                )
+                Text(
+                    text = "Grant Accessibility on Mac to enable remote clicks & typing",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp
+                )
             }
         }
 

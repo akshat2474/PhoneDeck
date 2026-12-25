@@ -210,10 +210,51 @@ public actor FileTransferBridge {
         FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.resolvingSymlinksInPath()
     }
 
+    private static let deniedTopLevelHomeDirs: Set<String> = [
+        "library",
+        "applications"
+    ]
+
+    private static let allowedWriteRoots: Set<String> = [
+        "downloads",
+        "desktop",
+        "documents"
+    ]
+
     public static func isPathInsideHome(_ url: URL) -> Bool {
         let homePath = homeRootDirectory().path
         let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().path
         return targetPath == homePath || targetPath.hasPrefix(homePath + "/")
+    }
+
+    /// Rejects hidden files/directories (any path component starting with `.` such as `~/.ssh`,
+    /// `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config`, `~/.zshrc`), `~/Library` (browser profiles,
+    /// Keychains, LaunchAgents), and `~/Applications` after full symlink canonicalization.
+    public static func isSafeUserPath(_ url: URL) -> Bool {
+        let homePath = homeRootDirectory().path
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard resolved == homePath || resolved.hasPrefix(homePath + "/") else { return false }
+        if resolved == homePath { return true }
+
+        let relative = String(resolved.dropFirst(homePath.count + 1))
+        let components = relative.split(separator: "/").map(String.init)
+        guard !components.isEmpty else { return true }
+        if deniedTopLevelHomeDirs.contains(components[0].lowercased()) {
+            return false
+        }
+        return !components.contains { $0.hasPrefix(".") }
+    }
+
+    /// Restricts phone-to-Mac writes strictly to non-hidden paths inside `~/Downloads`,
+    /// `~/Desktop`, or `~/Documents` (never `$HOME` root, hidden dirs, or `~/Library`).
+    public static func isAuthorizedWriteDirectory(_ url: URL) -> Bool {
+        guard isSafeUserPath(url) else { return false }
+        let homePath = homeRootDirectory().path
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard resolved.hasPrefix(homePath + "/") else { return false }
+        let relative = String(resolved.dropFirst(homePath.count + 1))
+        guard let first = relative.split(separator: "/").first else { return false }
+        return allowedWriteRoots.contains(first.lowercased())
     }
 
     public static func displayPath(for url: URL) -> String {
@@ -248,7 +289,7 @@ public actor FileTransferBridge {
         }
         let expanded = (trimmed as NSString).expandingTildeInPath
         let candidate = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
-        guard isPathInsideHome(candidate) else { return nil }
+        guard isSafeUserPath(candidate) else { return nil }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue else {
             return nil
@@ -259,7 +300,7 @@ public actor FileTransferBridge {
     public static func isAuthorizedPullPath(_ rawPath: String) -> URL? {
         let expanded = (rawPath as NSString).expandingTildeInPath
         let candidate = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
-        guard isPathInsideHome(candidate) else {
+        guard isSafeUserPath(candidate) else {
             return nil
         }
         var isDir: ObjCBool = false
@@ -291,7 +332,8 @@ public actor FileTransferBridge {
         var dirs: [MacFileItem] = []
         var files: [MacFileItem] = []
         for url in urls {
-            guard let vals = try? url.resourceValues(forKeys: Set(keys)),
+            guard Self.isSafeUserPath(url),
+                  let vals = try? url.resourceValues(forKeys: Set(keys)),
                   vals.isHidden != true else {
                 continue
             }
@@ -350,6 +392,7 @@ public actor FileTransferBridge {
 
     private func resolveIncomingDestinationDirectory(_ rawDir: String?) -> URL {
         if let custom = Self.resolveDirectoryPath(rawDir),
+           Self.isAuthorizedWriteDirectory(custom),
            FileManager.default.isWritableFile(atPath: custom.path) {
             return custom
         }

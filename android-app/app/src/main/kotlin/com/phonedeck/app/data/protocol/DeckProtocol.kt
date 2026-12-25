@@ -23,22 +23,33 @@ data class WireEnvelope<T>(
 )
 
 @Serializable
+data class AuthChallengePayload(
+    val serverNonce: String,
+    val certFingerprint: String = ""
+)
+
+@Serializable
 data class AuthRequestPayload(
     val deviceId: String,
     val deviceName: String,
     val pin: String? = null,
-    val token: String? = null
+    val token: String? = null,
+    val clientNonce: String? = null,
+    val clientProof: String? = null
 )
 
 @Serializable
 data class AuthOkPayload(
-    val token: String,
+    val token: String = "",
     val hostName: String,
     val chipName: String,
     val pCoreCount: Int,
     val eCoreCount: Int,
     val totalRamBytes: Long,
-    val lanHost: String? = null
+    val lanHost: String? = null,
+    val serverProof: String? = null,
+    val certFingerprint: String? = null,
+    val expiresAtMs: Long? = null
 )
 
 @Serializable
@@ -425,6 +436,7 @@ data class RequestMacFilePayload(
 )
 
 sealed interface IncomingMessage {
+    data class AuthChallenge(val payload: AuthChallengePayload) : IncomingMessage
     data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
     data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
     data class StateSnapshot(val payload: StateSnapshotPayload) : IncomingMessage
@@ -466,6 +478,7 @@ object ProtocolCodec {
     }
 
     private fun decodeByType(type: String, payload: JsonObject): IncomingMessage = when (type) {
+        "auth_challenge" -> IncomingMessage.AuthChallenge(json.decodeFromJsonElement(payload))
         "auth_ok" -> IncomingMessage.AuthOk(json.decodeFromJsonElement(payload))
         "auth_error" -> IncomingMessage.AuthError(json.decodeFromJsonElement(payload))
         "state_snapshot" -> IncomingMessage.StateSnapshot(json.decodeFromJsonElement(payload))

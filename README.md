@@ -48,16 +48,61 @@ Prebuilt, verified binaries are published directly on [GitHub Releases](https://
 
 ## Features
 
-- **120Hz Zero-Copy Remote Screen** — `ScreenCaptureKit` → Apple Silicon `VideoToolbox` H.264 (up to 48 Mbps @ 120Hz) → Android `MediaCodec` `Surface` with touch, smooth scroll, right-click, drag, and remote keyboard input.
+- **120Hz Adaptive Zero-Copy Remote Screen** — `ScreenCaptureKit` → Apple Silicon `VideoToolbox` H.264 (adaptive AIMD bitrate from 3–48 Mbps @ 120Hz) → Android `MediaCodec` `Surface` with touch, smooth scroll, right-click, drag, and remote keyboard input.
 - **Auto-Connect Launcher** — Shows your live MacBook wallpaper right on launch with 1-tap USB loopback (`127.0.0.1:7742`, <1ms RTT) and automatic Bonjour LAN (`_phonedeck._tcp`) failover.
 - **Direct macOS Hardware Controls** — Smooth vertical faders for system **Volume** and **Display Brightness**, plus 1-tap **Night Shift**, **Mic Mute (0%)**, **Keep Awake (`caffeinate`)**, and **Audio Output** switcher.
 - **Live Media Auto-Detection** — Automatically detects active macOS media playback and syncs album artwork, title, and play/pause/skip controls without touching your phone.
 - **Window Snapping & Instant Screenshots** — Native Accessibility `Left`, `Right`, `Center`, and `Maximize` window actions plus instant Desktop screenshot capture.
 - **Auto-Morphing App Profiles** — Event-driven `NSWorkspace` focus detection automatically swaps your 8-keycap console across **Brave**, **Finder**, **Xcode**, **Antigravity**, **VS Code**, **Chrome**, and **Discord**.
-- **2-Way Dual Clipboard** — View both Mac and Android clipboards side-by-side and paste straight from your phone into the active Mac app in one tap.
-- **2-Way Binary File Hub** — Browse your entire Mac Home directory tree from Android, choose any phone destination folder (SAF), send files to Mac, or pull files with **SHA-256 verification** and instant open.
+- **Privacy-First Dual Clipboard** — Live clipboard sync is **opt-in** (disabled by default in the Mac Menu Bar), concealed/password-manager pasteboard types (`org.nspasteboard.ConcealedType`, `TransientType`, 1Password) are always stripped, and explicit 1-tap copy/paste works on demand.
+- **Sandboxed 2-Way Binary File Hub** — Browse non-hidden user folders from Android (hidden dotfiles like `~/.ssh`, `~/.aws`, `~/.zshrc`, `~/Library`, and `~/Applications` are always blocked), choose any phone destination folder (SAF), and write only to `~/Downloads`, `~/Desktop`, or `~/Documents` with **SHA-256 verification**.
 - **SHA-256 Verified Auto-Updates** — Both the macOS Menu Bar app and Android app check GitHub Releases automatically, verify `SHA256SUMS.txt`, and install new versions seamlessly (atomic post-exit DMG replacement on macOS; native `FileProvider` APK installer on Android).
-- **Zero Cloud & Local Security** — Rotating 6-digit PIN with brute-force lockout, QR / `phonedeck://` deep-link pairing, HMAC-SHA256 tokens stored in hardware-backed Android Keystore (excluded from cloud backups), and one-click device revocation in the Menu Bar.
+- **Pinned TLS 1.3 & Mutual Auth** — Every connection runs over encrypted **`wss://` (TLS 1.3)** with leaf-certificate SHA-256 pinning (`fp=` in QR URI, `usesCleartextTraffic="false"` on Android), per-device rotatable 256-bit secrets with 30-day rolling TTL, mutual HMAC-SHA256 challenge–response (no static bearer token sent on reconnect), and opt-in + per-command Mac confirmation for remote shell.
+
+---
+
+## Requirements & Setup
+
+### System Requirements
+- **Mac:** macOS 15 (Sequoia) or newer on Apple Silicon (`arm64`).
+- **Phone:** Android 10 (API 29) or newer (120Hz display recommended for Remote Screen).
+- **Permissions on Mac (granted once in System Settings):**
+  - **Accessibility** — required for remote clicks, scrolling, typing, window snapping, and shortcuts.
+  - **Screen Recording** — required for 120Hz Remote Screen streaming.
+  - **Local Network** — required on macOS 15+ if connecting over Wi-Fi (click **Allow** when macOS prompts on first launch).
+- **For USB Mode (optional, <1ms RTT & 48 Mbps streaming):**
+  1. Enable **Developer Options → USB Debugging** on your Android phone.
+  2. Install Android Platform Tools on Mac (`brew install android-platform-tools`).
+  3. Connect your phone via USB and run `./scripts/usb-connect.sh` (or `adb reverse tcp:7742 tcp:7742`).
+- **For Wi-Fi / LAN Mode:**
+  - Connect your Mac and Android phone to the **same local Wi-Fi subnet** (client/AP isolation must be off; hotel or guest Wi-Fi often blocks peer-to-peer LAN traffic—use USB mode there).
+  - Scan the Menu Bar QR code (`phonedeck://host:port?pin=XXXXXX&fp=<sha256>`) to pair and pin your Mac's TLS 1.3 certificate automatically, or verify the 8-character TLS fingerprint shown in the Mac Menu Bar.
+
+---
+
+## Security Model
+
+- **Transport encryption (`wss://`, TLS 1.3):** On first launch, PhoneDeck generates a persistent ECDSA P-256 TLS identity stored with `0600` permissions in `~/.config/phonedeck/tls.p12`. Plaintext `ws://` is disabled on both Mac and Android (`android:usesCleartextTraffic="false"`).
+- **Certificate pinning (anti-MITM):** The Mac's leaf certificate SHA-256 fingerprint is embedded in the pairing QR (`&fp=`) and pinned per saved Mac on Android. Any certificate mismatch fails closed with a security alert.
+- **Mutual challenge–response authentication:** Each paired device receives a unique 256-bit random secret stored in Android Keystore (AES-GCM, excluded from cloud backups) with a 30-day rolling expiry. On reconnect, neither side transmits the secret—both prove possession via fresh per-session `serverNonce` + `clientNonce` HMAC-SHA256 proofs.
+- **Least-privilege defaults:**
+  - **Live clipboard sync:** OFF by default (toggle in Menu Bar). Password-manager / concealed pasteboard markers are always stripped.
+  - **Remote shell (`run_shell`):** OFF by default (toggle in Menu Bar), AND requires clicking **Run** on a macOS confirmation dialog displaying the exact command before execution.
+  - **File transfer sandbox:** Hidden files/folders (any `.`-prefixed path segment such as `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config`, `~/.zshrc`), `~/Library`, and `~/Applications` are blocked after symlink canonicalization. Incoming writes are restricted to `~/Downloads`, `~/Desktop`, and `~/Documents`.
+
+---
+
+## Troubleshooting
+
+- **"PhoneDeck is damaged / cannot be verified" on macOS:** Because releases are open-source unnotarized builds, drag `PhoneDeck.app` to `/Applications` and run once:
+  ```bash
+  xattr -cr /Applications/PhoneDeck.app
+  ```
+- **Remote Screen taps or typing do nothing:** Ensure **Accessibility** is enabled for `/Applications/PhoneDeck.app` in *System Settings → Privacy & Security → Accessibility* (Android shows a red Accessibility banner at the top of Remote Screen whenever it is missing). If you rebuilt or moved the app, toggle Accessibility off and back on, then click **Restart** in the Menu Bar.
+- **Black screen or "Screen Recording needed":** Enable **Screen Recording** for `/Applications/PhoneDeck.app` in *System Settings → Privacy & Security → Screen Recording* and click **Restart** in the Menu Bar.
+- **Phone can't discover Mac over Wi-Fi:** Verify both devices are on the same subnet, allow PhoneDeck in *System Settings → Privacy & Security → Local Network*, check that macOS Firewall allows incoming connections for PhoneDeck, or switch to USB mode (`adb reverse tcp:7742 tcp:7742`).
+- **"TLS certificate mismatch" after reinstalling Mac / deleting `~/.config/phonedeck`:** Remove the old Mac card on Android and re-pair via the Menu Bar QR code to pin the new certificate.
+- **`adb: no devices/emulators found`:** Check that your USB cable supports data (not charge-only), **USB Debugging** is enabled, and you tapped **Allow USB debugging** on your phone.
 
 ---
 

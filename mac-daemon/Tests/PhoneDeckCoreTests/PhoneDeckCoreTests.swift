@@ -143,14 +143,19 @@ final class PhoneDeckCoreTests: XCTestCase {
         }
 
         let goodPin = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", pin: "424242"))
-        guard case .authorized(let token, _) = goodPin else {
+        guard case .authorized(let token, _, _, _) = goodPin else {
             XCTFail("Expected authorized token")
             return
         }
         XCTAssertTrue(token.hasPrefix("pd_"))
 
         let tokenReauth = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", token: token))
-        XCTAssertEqual(tokenReauth, .authorized(token: token, pinRotated: false))
+        guard case .authorized(let reauthToken, _, _, let reauthRotated) = tokenReauth else {
+            XCTFail("Expected authorized on test direct token reauth")
+            return
+        }
+        XCTAssertEqual(reauthToken, token)
+        XCTAssertFalse(reauthRotated)
 
         let badToken = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", token: "pd_wrong"))
         if case .rejected(let reason, _) = badToken {
@@ -216,7 +221,7 @@ final class PhoneDeckCoreTests: XCTestCase {
         // Advance clock past lockout window -> pairing succeeds and rotates PIN
         clock.set(Date(timeIntervalSince1970: 1_700_000_065))
         let paired = await auth.authenticate(AuthRequestPayload(deviceId: "s25", deviceName: "Galaxy S25", pin: initialPin))
-        guard case .authorized(_, let pinRotated) = paired else {
+        guard case .authorized(_, _, _, let pinRotated) = paired else {
             XCTFail("Expected authorized after lockout expired")
             return
         }
@@ -669,9 +674,9 @@ final class PhoneDeckCoreTests: XCTestCase {
         XCTAssertNil(homeListing.parentPath)
         XCTAssertTrue(homeListing.items.contains(where: { $0.isDirectory }))
 
-        // Custom destinationDir inside ~ routes upload directly into chosen subfolder
+        // Custom destinationDir inside ~/Downloads routes upload directly into chosen non-hidden subfolder
         let customSubdir = FileTransferBridge.homeRootDirectory()
-            .appendingPathComponent("Downloads/PhoneDeck/.test_custom_dest_\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .appendingPathComponent("Downloads/PhoneDeck/test_custom_dest_\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: customSubdir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: customSubdir) }
 
