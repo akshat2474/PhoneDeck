@@ -70,16 +70,17 @@ fun ConnectionLauncherView(
             .fillMaxSize()
             .background(DeckColors.Canvas)
             .safeDrawingPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
+        Spacer(modifier = Modifier.height(14.dp))
         LauncherHeaderBar(discoveredCount = discoveredMacs.size)
 
         if (!authError.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             LauncherErrorBanner(text = authError)
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(26.dp))
 
         when {
             savedDevices.isEmpty() -> {
