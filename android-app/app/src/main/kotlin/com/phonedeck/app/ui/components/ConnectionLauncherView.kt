@@ -73,7 +73,7 @@ fun ConnectionLauncherView(
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(14.dp))
-        LauncherHeaderBar(discoveredCount = discoveredMacs.size)
+        LauncherHeaderBar()
 
         if (!authError.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(16.dp))
@@ -152,49 +152,18 @@ fun ConnectionLauncherView(
 }
 
 @Composable
-private fun LauncherHeaderBar(discoveredCount: Int) {
-    Row(
+private fun LauncherHeaderBar() {
+    Box(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
         DotMatrixText(
             text = "PHONEDECK",
-            dotSize = 3.0.dp,
-            dotGap = 1.4.dp,
+            dotSize = 3.6.dp,
+            dotGap = 1.6.dp,
             litColor = DeckColors.InkPrimary,
             unlitColor = DeckColors.DotDim
         )
-
-        val badgeShape = RoundedCornerShape(8.dp)
-        Row(
-            modifier = Modifier
-                .clip(badgeShape)
-                .background(DeckColors.SurfaceRecessed)
-                .border(1.dp, DeckColors.Hairline, badgeShape)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (discoveredCount > 0) DeckColors.SemanticPositive else DeckColors.InkMuted
-                    )
-            )
-            Text(
-                text = if (discoveredCount > 0) "LAN READY" else "SCANNING",
-                color = DeckColors.InkSecondary,
-                style = TextStyle(
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum"
-                )
-            )
-        }
     }
 }
 
