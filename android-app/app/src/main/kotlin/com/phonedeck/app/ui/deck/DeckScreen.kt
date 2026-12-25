@@ -39,7 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,7 +78,6 @@ import com.phonedeck.app.data.transport.ScreenVideoFrame
 import com.phonedeck.app.data.transport.TelemetryFrame
 import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
-import com.phonedeck.app.ui.components.BtopTelemetryCockpit
 import com.phonedeck.app.ui.components.ConnectionLauncherView
 import com.phonedeck.app.ui.components.DeckProfileRail
 import com.phonedeck.app.ui.components.DotMatrixText
@@ -473,34 +472,15 @@ fun DeckScreen(
         } else {
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                PortraitConsoleHeader(
+                CompactConsoleHeader(
                     session = session,
-                    onSelectMode = onSelectMode,
+                    telemetryFlow = telemetryFlow,
+                    onOpenScreen = { onSelectMode(DeckWorkspaceMode.SCREEN) },
                     onOpenPairing = onOpenPairing
                 )
 
-                BtopTelemetryCockpit(
-                    telemetryFlow = telemetryFlow,
-                    chipName = session.chipName,
-                    compact = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                DeckProfileRail(
-                    apps = session.macApps,
-                    activeBundleId = session.activeBundleId,
-                    isSystemSelected = deckPagerState.currentPage == 0,
-                    onSelectSystem = {
-                        pagerScope.launch { deckPagerState.animateScrollToPage(0) }
-                    },
-                    onSelectApp = { app ->
-                        onSwitchAppDirect(app)
-                        pagerScope.launch { deckPagerState.animateScrollToPage(1) }
-                    },
-                    onOpenAllApps = onOpenAppsLauncher,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 HorizontalPager(
                     state = deckPagerState,
                     pageSpacing = 12.dp,
@@ -530,6 +510,22 @@ fun DeckScreen(
                         )
                     }
                 }
+
+                // Option C ergonomic thumb-zone Profile Rail anchored at bottom
+                DeckProfileRail(
+                    apps = session.macApps,
+                    activeBundleId = session.activeBundleId,
+                    isSystemSelected = deckPagerState.currentPage == 0,
+                    onSelectSystem = {
+                        pagerScope.launch { deckPagerState.animateScrollToPage(0) }
+                    },
+                    onSelectApp = { app ->
+                        onSwitchAppDirect(app)
+                        pagerScope.launch { deckPagerState.animateScrollToPage(1) }
+                    },
+                    onOpenAllApps = onOpenAppsLauncher,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -545,26 +541,130 @@ fun DeckScreen(
 }
 
 @Composable
-private fun PortraitConsoleHeader(
+private fun CompactConsoleHeader(
     session: DeckSessionState,
-    onSelectMode: (DeckWorkspaceMode) -> Unit,
+    telemetryFlow: StateFlow<TelemetryFrame>,
+    onOpenScreen: () -> Unit,
     onOpenPairing: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    val displayMacName = remember(session.hostName) {
+        session.hostName
+            .removeSuffix(".local")
+            .replace("-", " ")
+            .ifBlank { "PhoneDeck" }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onOpenPairing)
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            HeaderTitleBlock(
-                session = session,
-                onClick = onOpenPairing,
-                modifier = Modifier.weight(1f)
+            Text(
+                text = displayMacName,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = (-0.3).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            ConnectionReadout(session = session, onClick = onOpenPairing)
+            TelemetryInlineSubtitle(session = session, telemetryFlow = telemetryFlow)
         }
-        HeaderNavTabs(activeMode = session.workspaceMode, onSelectMode = onSelectMode)
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        val pillShape = RoundedCornerShape(11.dp)
+        Row(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(pillShape)
+                .background(DeckColors.Surface)
+                .border(1.dp, DeckColors.HairlineStrong, pillShape)
+                .clickable(onClick = onOpenScreen)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DesktopMac,
+                contentDescription = "Open remote Mac screen",
+                tint = DeckColors.InkPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Screen",
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryInlineSubtitle(
+    session: DeckSessionState,
+    telemetryFlow: StateFlow<TelemetryFrame>
+) {
+    val telemetry by telemetryFlow.collectAsStateWithLifecycle()
+    val dotColor = when (session.phase) {
+        ConnectionPhase.CONNECTED -> DeckColors.SemanticPositive
+        ConnectionPhase.CONNECTING -> DeckColors.SemanticCaution
+        ConnectionPhase.AWAITING_PIN -> DeckColors.SignalRed
+        ConnectionPhase.DISCONNECTED -> DeckColors.InkMuted
+    }
+    val statusLine = if (!session.toastMessage.isNullOrBlank()) {
+        session.toastMessage
+    } else if (session.phase == ConnectionPhase.CONNECTED) {
+        val route = if (session.transportLabel == "Wi-Fi") "LAN" else session.transportLabel
+        val rtt = session.rttMs?.let { "${it}ms" } ?: ""
+        val cpu = telemetry.latest.cpuTotalPct.toInt()
+        val ramGb = String.format(Locale.US, "%.1fG", telemetry.latest.ramUsedBytes / 1_073_741_824.0)
+        val bat = telemetry.latest.batteryPct
+        listOfNotNull(
+            if (rtt.isNotEmpty()) "$route $rtt" else route,
+            "CPU $cpu%",
+            ramGb,
+            "$bat%"
+        ).joinToString(" · ")
+    } else {
+        when (session.phase) {
+            ConnectionPhase.CONNECTING -> "Connecting…"
+            ConnectionPhase.AWAITING_PIN -> "Enter pairing PIN"
+            else -> "Tap to connect Mac"
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = statusLine,
+            color = if (!session.toastMessage.isNullOrBlank()) DeckColors.InkPrimary else DeckColors.InkSecondary,
+            style = TextStyle(
+                fontFamily = DeckFonts.Mono,
+                fontSize = 10.5.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -717,169 +817,6 @@ private fun SleepStandbyVeil() {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun HeaderTitleBlock(
-    session: DeckSessionState,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val displayMacName = remember(session.hostName) {
-        session.hostName
-            .removeSuffix(".local")
-            .replace("-", " ")
-            .ifBlank { "PhoneDeck" }
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(DeckColors.Surface)
-                .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(7.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LaptopMac,
-                contentDescription = null,
-                tint = DeckColors.InkPrimary,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = displayMacName,
-                color = DeckColors.InkPrimary,
-                fontFamily = DeckFonts.Interface,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-                letterSpacing = (-0.3).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!session.toastMessage.isNullOrBlank()) {
-                Text(
-                    text = session.toastMessage,
-                    color = DeckColors.InkSecondary,
-                    fontFamily = DeckFonts.Mono,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderNavTabs(
-    activeMode: DeckWorkspaceMode,
-    onSelectMode: (DeckWorkspaceMode) -> Unit
-) {
-    val pillShape = RoundedCornerShape(10.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(pillShape)
-            .background(DeckColors.SurfaceRecessed)
-            .border(1.dp, DeckColors.Hairline, pillShape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        QuietNavTab("Deck", activeMode != DeckWorkspaceMode.SCREEN, Modifier.weight(1f)) {
-            onSelectMode(DeckWorkspaceMode.DECK)
-        }
-        QuietNavTab("Screen", activeMode == DeckWorkspaceMode.SCREEN, Modifier.weight(1f)) {
-            onSelectMode(DeckWorkspaceMode.SCREEN)
-        }
-    }
-}
-
-@Composable
-private fun QuietNavTab(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(7.dp)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) DeckColors.SurfaceInverted else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(4.5.dp)
-                    .clip(CircleShape)
-                    .background(DeckColors.SignalRed)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-        }
-        Text(
-            text = label,
-            color = if (selected) DeckColors.Canvas else DeckColors.InkSecondary,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 12.sp
-        )
-    }
-}
-
-@Composable
-private fun ConnectionReadout(session: DeckSessionState, onClick: () -> Unit) {
-    val (dotColor, label) = when (session.phase) {
-        ConnectionPhase.CONNECTED -> {
-            val tag = if (session.transportLabel == "Wi-Fi") "LAN" else session.transportLabel
-            val rtt = session.rttMs?.let { "$tag · ${it}ms" } ?: tag
-            DeckColors.SemanticPositive to rtt
-        }
-        ConnectionPhase.CONNECTING -> DeckColors.SemanticCaution to "Connecting"
-        ConnectionPhase.AWAITING_PIN -> DeckColors.SignalRed to "Enter pin"
-        ConnectionPhase.DISCONNECTED -> DeckColors.InkMuted to "Pair"
-    }
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.Hairline, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            color = DeckColors.InkSecondary,
-            style = TextStyle(
-                fontFamily = DeckFonts.Mono,
-                fontWeight = FontWeight.Normal,
-                fontSize = 11.sp,
-                fontFeatureSettings = "tnum"
-            )
-        )
     }
 }
 

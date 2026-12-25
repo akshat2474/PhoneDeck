@@ -127,59 +127,56 @@ fun MacControlDeckView(
     var showMediaSwitcher by remember { mutableStateOf(false) }
     var showAudioSwitcher by remember { mutableStateOf(false) }
     var showClipboardSheet by remember { mutableStateOf(false) }
+    var showMoreTools by remember { mutableStateOf(false) }
+    val (pinnedTools, savePinnedTools) = rememberPinnedHomeTools()
     val clipboardBridge = rememberAndroidClipboardBridge()
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // 1. Live Now Playing Media Hero Card + Source Switcher
-            LiveMediaHeroCard(
-                controlState = controlState,
-                onPlayPause = { onSystemControl("media_play_pause", null, null) },
-                onPrev = { onSystemControl("media_prev", null, null) },
-                onNext = { onSystemControl("media_next", null, null) },
-                onOpenSwitcher = {
-                    onSystemControl("refresh_media", null, null)
-                    showMediaSwitcher = true
+    val invokeTool: (DeckToolId) -> Unit = { toolId ->
+        when (toolId) {
+            DeckToolId.AUDIO_OUT -> {
+                if (controlState.audioOutputs.size <= 1) {
+                    onSystemControl("cycle_audio_output", null, null)
+                } else {
+                    showAudioSwitcher = true
                 }
-            )
-
-            // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Speaker Mute, Brightness + Night Shift)
-            FadersStack(
-                controlState = controlState,
-                onSystemControl = onSystemControl
-            )
-
-            // 3. Real Daily Mac Stream Deck 2x3 Hardware Keycaps
-            ToolsKeycapMatrix(
-                controlState = controlState,
-                onOpenAudioSwitcher = {
-                    if (controlState.audioOutputs.size <= 1) {
-                        onSystemControl("cycle_audio_output", null, null)
-                    } else {
-                        showAudioSwitcher = true
-                    }
-                },
-                onSystemControl = onSystemControl,
-                onGlobalAction = onGlobalAction
-            )
-
-            // 4. Visual Window Snap & Spaces Hardware Strip
-            WindowSnapHardwareStrip(onSystemControl = onSystemControl)
-
-            Spacer(modifier = Modifier.height(2.dp))
+            }
+            DeckToolId.MIC_MUTE -> onSystemControl("toggle_mic_mute", null, null)
+            DeckToolId.KEEP_AWAKE -> onSystemControl("toggle_keep_awake", null, null)
+            DeckToolId.DESKTOP -> onSystemControl("show_desktop", null, null)
+            DeckToolId.SCREENSHOT -> onGlobalAction("sys.screenshot")
+            DeckToolId.LOCK_MAC -> onGlobalAction("sys.lock")
         }
+    }
 
-        // 5. Permanently Pinned Live Dual Clipboard Dock (always visible above the fold)
-        PinnedClipboardDock(
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Live Now Playing Media Hero Card + Source Switcher
+        LiveMediaHeroCard(
+            controlState = controlState,
+            onPlayPause = { onSystemControl("media_play_pause", null, null) },
+            onPrev = { onSystemControl("media_prev", null, null) },
+            onNext = { onSystemControl("media_next", null, null) },
+            onOpenSwitcher = {
+                onSystemControl("refresh_media", null, null)
+                showMediaSwitcher = true
+            }
+        )
+
+        // 2. Option A Asymmetric Bento: Vertical VOL/BRI sliders beside 3 customizable home tiles + More
+        BentoControlsBlock(
+            controlState = controlState,
+            pinnedTools = pinnedTools,
+            onInvokeTool = invokeTool,
+            onSystemControl = onSystemControl,
+            onOpenMoreTools = { showMoreTools = true }
+        )
+
+        // 3. Generous Option B Dual Clipboard Card showing BOTH Mac & Android clipboards clearly
+        BentoDualClipboardCard(
             macClipboard = controlState.clipboardText,
             androidClipboard = clipboardBridge.text,
             onCopyMacToPhone = {
@@ -190,11 +187,13 @@ fun MacControlDeckView(
             },
             onSendPhoneToMac = {
                 val fresh = clipboardBridge.refresh()
-                if (fresh.isNotEmpty()) {
-                    onSystemControl("set_clipboard", null, fresh)
-                } else {
-                    clipboardBridge.notifyEmpty()
-                }
+                if (fresh.isNotEmpty()) onSystemControl("set_clipboard", null, fresh)
+                else clipboardBridge.notifyEmpty()
+            },
+            onPastePhoneToMac = {
+                val fresh = clipboardBridge.refresh()
+                if (fresh.isNotEmpty()) onSystemControl("paste_clipboard", null, fresh)
+                else clipboardBridge.notifyEmpty()
             },
             onExpand = {
                 clipboardBridge.refresh()
@@ -224,6 +223,17 @@ fun MacControlDeckView(
                 onSystemControl("set_audio_output", null, device.id)
             },
             onDismiss = { showAudioSwitcher = false }
+        )
+    }
+
+    if (showMoreTools) {
+        MoreToolsSheetDialog(
+            controlState = controlState,
+            pinnedTools = pinnedTools,
+            onUpdatePinnedTools = savePinnedTools,
+            onInvokeTool = invokeTool,
+            onSystemControl = onSystemControl,
+            onDismiss = { showMoreTools = false }
         )
     }
 
@@ -1232,7 +1242,7 @@ private fun AudioOutputSwitcherDialog(
 private enum class SnapGlyphKind { LEFT, RIGHT, CENTER, MAX }
 
 @Composable
-private fun WindowSnapHardwareStrip(
+internal fun WindowSnapHardwareStrip(
     onSystemControl: (String, Double?, String?) -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
