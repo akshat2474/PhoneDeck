@@ -208,9 +208,7 @@ internal fun BentoControlsBlock(
     }
 
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(194.dp),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Left: Dual tall vertical tactile sliders (VOL + BRI)
@@ -584,7 +582,7 @@ internal fun BentoDualClipboardCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 13.dp, end = 13.dp, top = 8.dp, bottom = 6.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -593,14 +591,14 @@ internal fun BentoDualClipboardCard(
                 color = DeckColors.InkPrimary,
                 fontFamily = DeckFonts.Interface,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp
+                fontSize = 13.sp
             )
             Text(
                 text = "MAC ⇄ PHONE",
                 color = DeckColors.InkMuted,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
-                    fontSize = 9.sp,
+                    fontSize = 9.5.sp,
                     letterSpacing = 0.5.sp
                 )
             )
@@ -617,7 +615,7 @@ internal fun BentoDualClipboardCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -680,7 +678,7 @@ internal fun BentoDualClipboardCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -776,12 +774,12 @@ internal fun RemoteScreenLaunchCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(58.dp)
+            .height(64.dp)
             .clip(shape)
             .background(DeckColors.Surface)
             .border(1.dp, DeckColors.HairlineStrong, shape)
             .clickable(onClick = onOpenScreen)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 15.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

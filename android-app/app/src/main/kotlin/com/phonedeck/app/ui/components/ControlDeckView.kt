@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -149,61 +150,77 @@ fun MacControlDeckView(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // 1. Flagship full-width Remote Screen launch bar right below Mac identity
-        RemoteScreenLaunchCard(onOpenScreen = onOpenScreen)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val fitsWithoutScroll = maxHeight >= 520.dp
+        Column(
+            modifier = if (fitsWithoutScroll) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+            },
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Flagship full-width Remote Screen launch bar right below Mac identity
+            RemoteScreenLaunchCard(onOpenScreen = onOpenScreen)
 
-        // 2. Live Now Playing Media Hero Card + Source Switcher
-        LiveMediaHeroCard(
-            controlState = controlState,
-            onPlayPause = { onSystemControl("media_play_pause", null, null) },
-            onPrev = { onSystemControl("media_prev", null, null) },
-            onNext = { onSystemControl("media_next", null, null) },
-            onOpenSwitcher = {
-                onSystemControl("refresh_media", null, null)
-                showMediaSwitcher = true
-            }
-        )
-
-        // 3. Asymmetric Bento: Vertical VOL/BRI sliders beside 3 customizable home tiles + More
-        BentoControlsBlock(
-            controlState = controlState,
-            pinnedTools = pinnedTools,
-            onInvokeTool = invokeTool,
-            onSystemControl = onSystemControl,
-            onOpenMoreTools = { showMoreTools = true }
-        )
-
-        // 4. Compact Dual Clipboard Card (1-line MAC + 1-line PHONE with "..." + tap to expand)
-        BentoDualClipboardCard(
-            macClipboard = controlState.clipboardText,
-            androidClipboard = clipboardBridge.text,
-            onCopyMacToPhone = {
-                val macText = controlState.clipboardText.trim()
-                if (macText.isNotEmpty()) {
-                    clipboardBridge.writeText(macText)
+            // 2. Live Now Playing Media Hero Card + Source Switcher
+            LiveMediaHeroCard(
+                controlState = controlState,
+                onPlayPause = { onSystemControl("media_play_pause", null, null) },
+                onPrev = { onSystemControl("media_prev", null, null) },
+                onNext = { onSystemControl("media_next", null, null) },
+                onOpenSwitcher = {
+                    onSystemControl("refresh_media", null, null)
+                    showMediaSwitcher = true
                 }
-            },
-            onSendPhoneToMac = {
-                val fresh = clipboardBridge.refresh()
-                if (fresh.isNotEmpty()) onSystemControl("set_clipboard", null, fresh)
-                else clipboardBridge.notifyEmpty()
-            },
-            onPastePhoneToMac = {
-                val fresh = clipboardBridge.refresh()
-                if (fresh.isNotEmpty()) onSystemControl("paste_clipboard", null, fresh)
-                else clipboardBridge.notifyEmpty()
-            },
-            onExpand = {
-                clipboardBridge.refresh()
-                showClipboardSheet = true
-            }
-        )
+            )
+
+            // 3. Adaptive Asymmetric Bento: fills exact remaining height cleanly (zero dead space)
+            BentoControlsBlock(
+                controlState = controlState,
+                pinnedTools = pinnedTools,
+                onInvokeTool = invokeTool,
+                onSystemControl = onSystemControl,
+                onOpenMoreTools = { showMoreTools = true },
+                modifier = if (fitsWithoutScroll) {
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(206.dp)
+                }
+            )
+
+            // 4. Compact Dual Clipboard Card seated cleanly 12dp above the bottom Profile Rail
+            BentoDualClipboardCard(
+                macClipboard = controlState.clipboardText,
+                androidClipboard = clipboardBridge.text,
+                onCopyMacToPhone = {
+                    val macText = controlState.clipboardText.trim()
+                    if (macText.isNotEmpty()) {
+                        clipboardBridge.writeText(macText)
+                    }
+                },
+                onSendPhoneToMac = {
+                    val fresh = clipboardBridge.refresh()
+                    if (fresh.isNotEmpty()) onSystemControl("set_clipboard", null, fresh)
+                    else clipboardBridge.notifyEmpty()
+                },
+                onPastePhoneToMac = {
+                    val fresh = clipboardBridge.refresh()
+                    if (fresh.isNotEmpty()) onSystemControl("paste_clipboard", null, fresh)
+                    else clipboardBridge.notifyEmpty()
+                },
+                onExpand = {
+                    clipboardBridge.refresh()
+                    showClipboardSheet = true
+                }
+            )
+        }
     }
 
     if (showMediaSwitcher) {
@@ -329,8 +346,8 @@ private fun LiveMediaHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 15.dp, vertical = 13.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Row 1: Crisp thumbnail / album cover + full-width status, title & artist (zero tight truncation)
             Row(
