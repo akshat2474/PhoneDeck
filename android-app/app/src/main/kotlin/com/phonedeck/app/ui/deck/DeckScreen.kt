@@ -159,9 +159,9 @@ fun DeckRoute(
             connectingDeviceId = session.connectingDeviceId,
             connectionStatusDetail = session.connectionStatusDetail,
             authError = session.authError,
-            onConnectSavedDevice = { device ->
+            onConnectSavedDevice = { device, targetMode ->
                 haptics.keyPress()
-                transport.connectToSavedDevice(device)
+                transport.connectToSavedDevice(device, initialMode = targetMode)
             },
             onRemoveSavedDevice = { deviceId ->
                 haptics.portKilled()
@@ -178,10 +178,6 @@ fun DeckRoute(
                 pairingHostOverride = DeckTransportManager.USB_LOOPBACK_HOST
                 pairingPortOverride = DeckTransportManager.DEFAULT_PORT
                 showPairingDialog = true
-            },
-            onDemoMode = {
-                haptics.keyPress()
-                transport.startDemoMode()
             }
         )
     } else {

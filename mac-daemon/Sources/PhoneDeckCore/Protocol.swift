@@ -33,6 +33,7 @@ public enum MessageType: String, Codable, Sendable {
     case systemControlState = "system_control_state"
     case runShell = "run_shell"
     case shellOutput = "shell_output"
+    case hostThumbnail = "host_thumbnail"
     case ping = "ping"
     case pong = "pong"
 }
@@ -105,6 +106,22 @@ public struct AuthErrorPayload: Codable, Sendable, Equatable {
     public init(reason: String, message: String) {
         self.reason = reason
         self.message = message
+    }
+}
+
+public struct HostThumbnailPayload: Codable, Sendable, Equatable {
+    public let hostName: String
+    public let jpegBase64: String
+    public let width: Int
+    public let height: Int
+    public let capturedAtMs: Int64
+
+    public init(hostName: String, jpegBase64: String, width: Int, height: Int, capturedAtMs: Int64) {
+        self.hostName = hostName
+        self.jpegBase64 = jpegBase64
+        self.width = width
+        self.height = height
+        self.capturedAtMs = capturedAtMs
     }
 }
 

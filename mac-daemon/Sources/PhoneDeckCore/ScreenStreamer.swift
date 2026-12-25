@@ -562,4 +562,40 @@ public actor ScreenStreamer {
             codec: stream != nil ? activeState.codec : nil
         )
     }
+
+    /// Captures a crisp, lightweight JPEG snapshot of the primary Mac display for Parsec/Moonlight-style host cards.
+    public func captureHostThumbnail(hostName: String, maxWidth: Int = 720) async -> HostThumbnailPayload? {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let display = content.displays.first else {
+            return nil
+        }
+
+        let aspect = Double(display.height) / max(1.0, Double(display.width))
+        let targetW = max(320, min(maxWidth, display.width))
+        let targetH = max(200, Int((Double(targetW) * aspect).rounded()))
+
+        let cfg = SCStreamConfiguration()
+        cfg.width = targetW
+        cfg.height = targetH
+        cfg.showsCursor = false
+        cfg.scalesToFit = true
+        cfg.colorSpaceName = CGColorSpace.sRGB
+
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        guard let cgImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) else {
+            return nil
+        }
+
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.78]) else {
+            return nil
+        }
+        return HostThumbnailPayload(
+            hostName: hostName,
+            jpegBase64: jpeg.base64EncodedString(),
+            width: targetW,
+            height: targetH,
+            capturedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+    }
 }

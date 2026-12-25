@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
 import java.security.KeyStore
 import java.util.Locale
 import java.util.UUID
@@ -24,7 +25,10 @@ data class SavedMacDevice(
     val port: Int = TokenStore.DEFAULT_PORT,
     val lastTransport: String = "USB",
     val lastConnectedAtMs: Long = 0L,
-    val encryptedToken: String = ""
+    val encryptedToken: String = "",
+    val thumbnailPath: String? = null,
+    val thumbnailUpdatedAtMs: Long = 0L,
+    val lastActiveApp: String? = null
 )
 
 data class ResolvedEndpoint(
@@ -63,7 +67,14 @@ object SavedDeviceRegistry {
         }
         val merged = incoming.copy(
             lanHost = incomingLan ?: sanitizeLanHost(matched?.lanHost),
-            encryptedToken = incoming.encryptedToken.ifEmpty { matched?.encryptedToken.orEmpty() }
+            encryptedToken = incoming.encryptedToken.ifEmpty { matched?.encryptedToken.orEmpty() },
+            thumbnailPath = incoming.thumbnailPath ?: matched?.thumbnailPath,
+            thumbnailUpdatedAtMs = if (incoming.thumbnailUpdatedAtMs > 0L) {
+                incoming.thumbnailUpdatedAtMs
+            } else {
+                matched?.thumbnailUpdatedAtMs ?: 0L
+            },
+            lastActiveApp = incoming.lastActiveApp ?: matched?.lastActiveApp
         )
         val retained = existing.filterNot { item ->
             item.id == incoming.id ||
@@ -129,6 +140,7 @@ object SavedDeviceRegistry {
  * each Mac's persistent HMAC token using Android Keystore AES-GCM.
  */
 class TokenStore(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -186,7 +198,47 @@ class TokenStore(context: Context) {
     }
 
     fun removeSavedDevice(deviceId: String): List<SavedMacDevice> {
-        val updated = listSavedDevices().filterNot { it.id == deviceId }
+        val current = listSavedDevices()
+        current.firstOrNull { it.id == deviceId }?.thumbnailPath?.let { path ->
+            runCatching { File(path).delete() }
+        }
+        val updated = current.filterNot { it.id == deviceId }
+        persistSavedDevices(updated)
+        return updated
+    }
+
+    fun saveHostThumbnail(hostName: String, jpegBase64: String, capturedAtMs: Long): List<SavedMacDevice> {
+        val bytes = runCatching { Base64.decode(jpegBase64, Base64.DEFAULT) }.getOrNull() ?: return listSavedDevices()
+        if (bytes.isEmpty()) return listSavedDevices()
+        val id = SavedDeviceRegistry.normalizeId(hostName, lastHost)
+        val previewDir = File(appContext.filesDir, "host_previews").apply { mkdirs() }
+        val safeName = id.replace(Regex("[^a-z0-9_-]"), "_").ifBlank { "mac" }
+        val file = File(previewDir, "$safeName.jpg")
+        val wrote = runCatching { file.writeBytes(bytes) }.isSuccess
+        if (!wrote) return listSavedDevices()
+
+        val updated = listSavedDevices().map { dev ->
+            if (dev.id == id || dev.hostName.equals(hostName, ignoreCase = true)) {
+                dev.copy(thumbnailPath = file.absolutePath, thumbnailUpdatedAtMs = capturedAtMs)
+            } else {
+                dev
+            }
+        }
+        persistSavedDevices(updated)
+        return updated
+    }
+
+    fun updateLastActiveApp(hostName: String, appName: String): List<SavedMacDevice> {
+        val clean = appName.trim()
+        if (clean.isEmpty() || clean == "Not Connected") return listSavedDevices()
+        val id = SavedDeviceRegistry.normalizeId(hostName, lastHost)
+        val updated = listSavedDevices().map { dev ->
+            if (dev.id == id || dev.hostName.equals(hostName, ignoreCase = true)) {
+                dev.copy(lastActiveApp = clean)
+            } else {
+                dev
+            }
+        }
         persistSavedDevices(updated)
         return updated
     }

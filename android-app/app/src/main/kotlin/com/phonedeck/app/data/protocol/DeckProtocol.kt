@@ -322,6 +322,15 @@ data class ShellOutputPayload(
     val durationMs: Int = 0
 )
 
+@Serializable
+data class HostThumbnailPayload(
+    val hostName: String = "",
+    val jpegBase64: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val capturedAtMs: Long = 0L
+)
+
 sealed interface IncomingMessage {
     data class AuthOk(val payload: AuthOkPayload) : IncomingMessage
     data class AuthError(val payload: AuthErrorPayload) : IncomingMessage
@@ -337,6 +346,7 @@ sealed interface IncomingMessage {
     data class AppList(val payload: AppListPayload) : IncomingMessage
     data class SystemControlState(val payload: SystemControlStatePayload) : IncomingMessage
     data class ShellOutput(val payload: ShellOutputPayload) : IncomingMessage
+    data class HostThumbnail(val payload: HostThumbnailPayload) : IncomingMessage
     data class Pong(val payload: PingPongPayload) : IncomingMessage
     data class Unknown(val type: String) : IncomingMessage
 }
@@ -372,6 +382,7 @@ object ProtocolCodec {
         "app_list" -> IncomingMessage.AppList(json.decodeFromJsonElement(payload))
         "system_control_state" -> IncomingMessage.SystemControlState(json.decodeFromJsonElement(payload))
         "shell_output" -> IncomingMessage.ShellOutput(json.decodeFromJsonElement(payload))
+        "host_thumbnail" -> IncomingMessage.HostThumbnail(json.decodeFromJsonElement(payload))
         "pong" -> IncomingMessage.Pong(json.decodeFromJsonElement(payload))
         else -> IncomingMessage.Unknown(type)
     }

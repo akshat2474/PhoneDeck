@@ -405,6 +405,11 @@ public actor WebSocketServer {
             }
             let sysState = await MainActor.run { MacSystemControlBridge.currentState() }
             send(WireEnvelope(type: .systemControlState, payload: sysState), to: session)
+            let sessionId = session.id
+            let hostName = hardware.hostName
+            Task { [weak self] in
+                await self?.sendHostThumbnail(toSessionId: sessionId, hostName: hostName)
+            }
             await notifyClientsChanged()
             if pinRotated {
                 await delegate?.authStateDidChange()
@@ -413,6 +418,15 @@ public actor WebSocketServer {
         case .rejected(let reason, let message):
             send(WireEnvelope(type: .authError, payload: AuthErrorPayload(reason: reason, message: message)), to: session)
         }
+    }
+
+    private func sendHostThumbnail(toSessionId sessionId: UUID, hostName: String) async {
+        guard let thumb = await screenStreamer.captureHostThumbnail(hostName: hostName),
+              let session = sessions[sessionId],
+              session.authenticated else {
+            return
+        }
+        send(WireEnvelope(type: .hostThumbnail, payload: thumb), to: session)
     }
 
     private func handleActionInvoke(_ data: Data, from session: ClientSession) async {

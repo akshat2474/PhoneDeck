@@ -191,7 +191,8 @@ class DeckTransportManager(context: Context) {
     private data class SavedDeviceConnectPlan(
         val device: SavedMacDevice,
         val token: String?,
-        val attemptingUsb: Boolean
+        val attemptingUsb: Boolean,
+        val targetMode: DeckWorkspaceMode = DeckWorkspaceMode.DECK
     )
 
     private val client = OkHttpClient.Builder()
@@ -276,7 +277,10 @@ class DeckTransportManager(context: Context) {
         return true
     }
 
-    fun connectToSavedDevice(device: SavedMacDevice) {
+    fun connectToSavedDevice(
+        device: SavedMacDevice,
+        initialMode: DeckWorkspaceMode = DeckWorkspaceMode.DECK
+    ) {
         demoController.stop()
         reconnectJob?.cancel()
         pingJob?.cancel()
@@ -287,7 +291,8 @@ class DeckTransportManager(context: Context) {
         val plan = SavedDeviceConnectPlan(
             device = device,
             token = savedToken,
-            attemptingUsb = true
+            attemptingUsb = true,
+            targetMode = initialMode
         )
         activePlan = plan
 
@@ -298,7 +303,7 @@ class DeckTransportManager(context: Context) {
                 port = device.port,
                 transportLabel = "USB",
                 connectingDeviceId = device.id,
-                connectionStatusDetail = "Trying USB (127.0.0.1:${device.port})...",
+                connectionStatusDetail = "Trying USB…",
                 authError = null,
                 demoMode = false
             )
@@ -938,23 +943,37 @@ class DeckTransportManager(context: Context) {
 
     private fun handleWorkspaceMessage(msg: IncomingMessage) {
         when (msg) {
-            is IncomingMessage.StateSnapshot -> _deckState.update {
-                it.copy(
-                    activeBundleId = msg.payload.activeBundleId,
-                    activeAppName = msg.payload.activeAppName,
-                    macAwake = msg.payload.macAwake,
-                    activeProfile = msg.payload.profile,
-                    availableProfiles = msg.payload.availableProfiles,
-                    permissions = msg.payload.permissions
+            is IncomingMessage.StateSnapshot -> {
+                val updatedSaved = tokenStore.updateLastActiveApp(
+                    hostName = _deckState.value.hostName,
+                    appName = msg.payload.activeAppName
                 )
+                _deckState.update {
+                    it.copy(
+                        activeBundleId = msg.payload.activeBundleId,
+                        activeAppName = msg.payload.activeAppName,
+                        macAwake = msg.payload.macAwake,
+                        activeProfile = msg.payload.profile,
+                        availableProfiles = msg.payload.availableProfiles,
+                        permissions = msg.payload.permissions,
+                        savedDevices = updatedSaved
+                    )
+                }
             }
-            is IncomingMessage.FocusChanged -> _deckState.update {
-                it.copy(
-                    activeBundleId = msg.payload.bundleId,
-                    activeAppName = msg.payload.appName,
-                    macAwake = msg.payload.macAwake,
-                    activeProfile = msg.payload.profile
+            is IncomingMessage.FocusChanged -> {
+                val updatedSaved = tokenStore.updateLastActiveApp(
+                    hostName = _deckState.value.hostName,
+                    appName = msg.payload.appName
                 )
+                _deckState.update {
+                    it.copy(
+                        activeBundleId = msg.payload.bundleId,
+                        activeAppName = msg.payload.appName,
+                        macAwake = msg.payload.macAwake,
+                        activeProfile = msg.payload.profile,
+                        savedDevices = updatedSaved
+                    )
+                }
             }
             is IncomingMessage.ActionResult -> handleActionResult(msg.payload)
             is IncomingMessage.PortList -> _deckState.update { it.copy(listeningPorts = msg.payload.ports) }
@@ -992,6 +1011,14 @@ class DeckTransportManager(context: Context) {
                     shellHistory = (state.shellHistory + msg.payload).takeLast(12)
                 )
             }
+            is IncomingMessage.HostThumbnail -> {
+                val updated = tokenStore.saveHostThumbnail(
+                    hostName = msg.payload.hostName,
+                    jpegBase64 = msg.payload.jpegBase64,
+                    capturedAtMs = msg.payload.capturedAtMs
+                )
+                _deckState.update { it.copy(savedDevices = updated) }
+            }
             else -> Unit
         }
     }
@@ -1015,6 +1042,7 @@ class DeckTransportManager(context: Context) {
             return
         }
 
+        val desiredMode = plan?.targetMode ?: DeckWorkspaceMode.DECK
         activePlan = null
         val transport = if (targetHost == USB_LOOPBACK_HOST) "USB" else "Wi-Fi"
         val resolvedLanHost = SavedDeviceRegistry.sanitizeLanHost(payload.lanHost)
@@ -1034,6 +1062,7 @@ class DeckTransportManager(context: Context) {
         _deckState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTED,
+                workspaceMode = desiredMode,
                 showDevicePicker = false,
                 connectingDeviceId = null,
                 connectionStatusDetail = null,
@@ -1048,6 +1077,9 @@ class DeckTransportManager(context: Context) {
         }
         startPingLoop()
         queryMacApps()
+        if (desiredMode != DeckWorkspaceMode.DECK) {
+            requestWorkspaceData(desiredMode)
+        }
         pendingSharedUrl?.let { shared ->
             pendingSharedUrl = null
             launchMacApp(bundleId = null, name = null, url = shared)
