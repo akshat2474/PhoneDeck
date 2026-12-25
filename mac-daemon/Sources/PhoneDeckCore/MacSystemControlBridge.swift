@@ -162,6 +162,7 @@ public enum MacSystemControlBridge {
             mediaSource: media.source,
             mediaPlaying: media.isPlaying,
             mediaSources: media.sources,
+            mediaArtworkBase64: media.artworkBase64,
             nightShiftEnabled: nightShift.isEnabled(),
             keepAwakeEnabled: keepAwake.isEnabled,
             audioOutputName: activeOutput,

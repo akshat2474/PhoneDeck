@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -75,9 +78,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
@@ -210,166 +216,236 @@ private fun LiveMediaHeroCard(
         else -> "IDLE · $sourceLabel"
     }
     val sourceCount = controlState.mediaSources.size
+    val artworkBitmap = remember(controlState.mediaArtworkBase64) {
+        decodeMediaArtwork(controlState.mediaArtworkBase64)
+    }
+    val hasArt = artworkBitmap != null
+    val isLandscapeThumb = artworkBitmap != null && artworkBitmap.width > artworkBitmap.height * 1.22f
     val shape = RoundedCornerShape(16.dp)
 
-    Column(
+    val primaryInk = if (hasArt) DeckColors.InkPrimary else DeckColors.Canvas
+    val secondaryInk = if (hasArt) DeckColors.InkPrimary.copy(alpha = 0.72f) else DeckColors.Canvas.copy(alpha = 0.58f)
+    val pillBg = if (hasArt) Color.Black.copy(alpha = 0.48f) else DeckColors.Canvas.copy(alpha = 0.09f)
+    val transportBg = if (hasArt) Color.White.copy(alpha = 0.14f) else DeckColors.Canvas.copy(alpha = 0.08f)
+    val playBg = if (hasArt) DeckColors.SurfaceInverted else DeckColors.Canvas
+    val playTint = if (hasArt) DeckColors.Canvas else DeckColors.SurfaceInverted
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(DeckColors.SurfaceInverted)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(if (hasArt) DeckColors.SurfaceRecessed else DeckColors.SurfaceInverted)
+            .border(
+                width = 1.dp,
+                color = if (hasArt) DeckColors.HairlineStrong else Color.Transparent,
+                shape = shape
+            )
     ) {
-        // Top strip: Live PLAYING/PAUSED indicator + Switch Media Source button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isPlaying) DeckColors.SignalRed else DeckColors.Canvas.copy(alpha = 0.35f)
-                        )
-                )
-                Text(
-                    text = statusText,
-                    color = DeckColors.Canvas.copy(alpha = 0.62f),
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.4.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(
+        if (artworkBitmap != null) {
+            // Subtle atmospheric color bleed from the real thumbnail/album cover behind the dark glass scrim
+            Image(
+                bitmap = artworkBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.30f,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(DeckColors.Canvas.copy(alpha = 0.09f))
-                    .clickable(onClick = onOpenSwitcher)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.SwapHoriz,
-                    contentDescription = "Switch media source",
-                    tint = DeckColors.Canvas,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = if (sourceCount > 0) "Switch ($sourceCount)" else "Switch",
-                    color = DeckColors.Canvas,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
-                )
-            }
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0xBB09090D),
+                            0.55f to Color(0xD608080C),
+                            1.0f to Color(0xEC07070A)
+                        )
+                    )
+            )
         }
 
-        // Main row: Track/video title + artist on left, Prev / Play-Pause / Next controls on right
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(onClick = onOpenSwitcher),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = controlState.mediaTitle.ifBlank { "Nothing playing on Mac" },
-                    color = DeckColors.Canvas,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        controlState.mediaArtist.isNotBlank() -> controlState.mediaArtist
-                        hasTrack -> controlState.mediaSource.ifBlank { "Tap Switch to change source" }
-                        else -> "Tap Switch to pick a browser tab or app"
-                    },
-                    color = DeckColors.Canvas.copy(alpha = 0.58f),
-                    fontFamily = DeckFonts.Interface,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
+            // Row 1: Crisp thumbnail / album cover + full-width status, title & artist (zero tight truncation)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenSwitcher),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(DeckColors.Canvas.copy(alpha = 0.08f))
-                        .clickable(onClick = onPrev),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous track",
-                        tint = DeckColors.Canvas,
-                        modifier = Modifier.size(18.dp)
+                if (artworkBitmap != null) {
+                    val thumbShape = RoundedCornerShape(10.dp)
+                    Image(
+                        bitmap = artworkBitmap,
+                        contentDescription = controlState.mediaTitle,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(
+                                width = if (isLandscapeThumb) 92.dp else 58.dp,
+                                height = if (isLandscapeThumb) 54.dp else 58.dp
+                            )
+                            .clip(thumbShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), thumbShape)
                     )
                 }
 
-                Box(
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isPlaying) DeckColors.SignalRed
+                                    else if (hasArt) DeckColors.InkMuted
+                                    else DeckColors.Canvas.copy(alpha = 0.35f)
+                                )
+                        )
+                        Text(
+                            text = statusText,
+                            color = secondaryInk,
+                            style = TextStyle(
+                                fontFamily = DeckFonts.Mono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.4.sp
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = controlState.mediaTitle.ifBlank { "Nothing playing on Mac" },
+                        color = primaryInk,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        letterSpacing = (-0.25).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            controlState.mediaArtist.isNotBlank() -> controlState.mediaArtist
+                            hasTrack -> controlState.mediaSource.ifBlank { "Tap Switch to change source" }
+                            else -> "Tap Switch to pick a browser tab or app"
+                        },
+                        color = secondaryInk,
+                        fontFamily = DeckFonts.Interface,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Row 2: Switch Source pill on left + tactile Prev / Play-Pause / Next transport on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(DeckColors.Canvas)
-                        .clickable(onClick = onPlayPause),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(pillBg)
+                        .then(
+                            if (hasArt) Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                            else Modifier
+                        )
+                        .clickable(onClick = onOpenSwitcher)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = DeckColors.SurfaceInverted,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = "Switch media source",
+                        tint = primaryInk,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (sourceCount > 0) "Switch ($sourceCount)" else "Switch",
+                        color = primaryInk,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.5.sp
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(DeckColors.Canvas.copy(alpha = 0.08f))
-                        .clickable(onClick = onNext),
-                    contentAlignment = Alignment.Center
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next track",
-                        tint = DeckColors.Canvas,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(transportBg)
+                            .clickable(onClick = onPrev),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous track",
+                            tint = primaryInk,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(playBg)
+                            .clickable(onClick = onPlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = playTint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(transportBg)
+                            .clickable(onClick = onNext),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next track",
+                            tint = primaryInk,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun decodeMediaArtwork(base64: String?): ImageBitmap? {
+    if (base64.isNullOrBlank()) return null
+    return runCatching {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable

@@ -38,12 +38,14 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +80,7 @@ import com.phonedeck.app.system.DisplayRefreshRateEffect
 import com.phonedeck.app.system.HapticEngine
 import com.phonedeck.app.ui.components.BtopTelemetryCockpit
 import com.phonedeck.app.ui.components.ConnectionLauncherView
+import com.phonedeck.app.ui.components.DeckProfileRail
 import com.phonedeck.app.ui.components.DotMatrixText
 import com.phonedeck.app.ui.components.KillPortSheet
 import com.phonedeck.app.ui.components.MacAppIcon
@@ -86,7 +89,6 @@ import com.phonedeck.app.ui.components.MacControlDeckView
 import com.phonedeck.app.ui.components.MacScreenView
 import com.phonedeck.app.ui.components.MacTerminalDialog
 import com.phonedeck.app.ui.components.PairingOverlay
-import com.phonedeck.app.ui.components.RunningAppsDockBar
 import com.phonedeck.app.ui.components.SpotlightCommandDialog
 import com.phonedeck.app.ui.components.TactileKeycap
 import com.phonedeck.app.ui.components.dotMatrixBackdrop
@@ -113,6 +115,7 @@ fun DeckRoute(
     var pairingHostOverride by remember { mutableStateOf<String?>(null) }
     var pairingPortOverride by remember { mutableStateOf<Int?>(null) }
     var showAppsDialog by remember { mutableStateOf(false) }
+    var openAppKeysSeq by remember { mutableIntStateOf(0) }
     var showSpotlightDialog by remember { mutableStateOf(false) }
     var showTerminalDialog by remember { mutableStateOf(false) }
 
@@ -200,6 +203,7 @@ fun DeckRoute(
     } else {
         DeckScreen(
         session = session,
+        openAppKeysSeq = openAppKeysSeq,
         telemetryFlow = transport.telemetryState,
         screenFrameFlow = transport.screenFrameState,
         screenStatsFlow = transport.screenStatsState,
@@ -303,6 +307,7 @@ fun DeckRoute(
                 haptics.keyPress()
                 showAppsDialog = false
                 transport.launchMacApp(bundleId = app.bundleId, name = app.name)
+                openAppKeysSeq += 1
             },
             onDismiss = { showAppsDialog = false }
         )
@@ -385,6 +390,7 @@ fun DeckRoute(
 @Composable
 fun DeckScreen(
     session: DeckSessionState,
+    openAppKeysSeq: Int = 0,
     telemetryFlow: StateFlow<TelemetryFrame>,
     screenFrameFlow: StateFlow<ScreenVideoFrame?>,
     screenStatsFlow: StateFlow<ScreenStreamStats>,
@@ -417,6 +423,12 @@ fun DeckScreen(
     val isFullScreenScreen = session.workspaceMode == DeckWorkspaceMode.SCREEN
     val deckPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val pagerScope = rememberCoroutineScope()
+
+    LaunchedEffect(openAppKeysSeq) {
+        if (openAppKeysSeq > 0) {
+            deckPagerState.animateScrollToPage(1)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -466,8 +478,7 @@ fun DeckScreen(
                 PortraitConsoleHeader(
                     session = session,
                     onSelectMode = onSelectMode,
-                    onOpenPairing = onOpenPairing,
-                    onOpenAppsLauncher = onOpenAppsLauncher
+                    onOpenPairing = onOpenPairing
                 )
 
                 BtopTelemetryCockpit(
@@ -476,19 +487,19 @@ fun DeckScreen(
                     compact = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                RunningAppsDockBar(
+                DeckProfileRail(
                     apps = session.macApps,
                     activeBundleId = session.activeBundleId,
-                    onSwitchApp = onSwitchAppDirect,
+                    isSystemSelected = deckPagerState.currentPage == 0,
+                    onSelectSystem = {
+                        pagerScope.launch { deckPagerState.animateScrollToPage(0) }
+                    },
+                    onSelectApp = { app ->
+                        onSwitchAppDirect(app)
+                        pagerScope.launch { deckPagerState.animateScrollToPage(1) }
+                    },
                     onOpenAllApps = onOpenAppsLauncher,
                     modifier = Modifier.fillMaxWidth()
-                )
-                DeckPageToggleBar(
-                    selectedPage = deckPagerState.currentPage,
-                    activeAppName = session.activeAppName,
-                    onSelectPage = { page ->
-                        pagerScope.launch { deckPagerState.animateScrollToPage(page) }
-                    }
                 )
                 HorizontalPager(
                     state = deckPagerState,
@@ -508,10 +519,11 @@ fun DeckScreen(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        MorphingKeycapGrid(
-                            profile = session.activeProfile,
-                            columns = 2,
-                            feedbackMap = session.actionFeedback,
+                        AppKeysDeckPage(
+                            session = session,
+                            onBackToSystem = {
+                                pagerScope.launch { deckPagerState.animateScrollToPage(0) }
+                            },
                             onKeyPressDown = onKeyPressDown,
                             onInvokeAction = onInvokeAction,
                             modifier = Modifier.fillMaxSize()
@@ -536,8 +548,7 @@ fun DeckScreen(
 private fun PortraitConsoleHeader(
     session: DeckSessionState,
     onSelectMode: (DeckWorkspaceMode) -> Unit,
-    onOpenPairing: () -> Unit,
-    onOpenAppsLauncher: () -> Unit
+    onOpenPairing: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -547,7 +558,7 @@ private fun PortraitConsoleHeader(
         ) {
             HeaderTitleBlock(
                 session = session,
-                onClick = onOpenAppsLauncher,
+                onClick = onOpenPairing,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -558,62 +569,102 @@ private fun PortraitConsoleHeader(
 }
 
 @Composable
-private fun DeckPageToggleBar(
-    selectedPage: Int,
-    activeAppName: String,
-    onSelectPage: (Int) -> Unit
+private fun AppKeysDeckPage(
+    session: DeckSessionState,
+    onBackToSystem: () -> Unit,
+    onKeyPressDown: () -> Unit,
+    onInvokeAction: (DeckAction) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val cleanApp = activeAppName
-        .replace(" Browser", "")
-        .take(12)
-        .ifBlank { "App" }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DeckUnderlineTab(
-            label = "Control",
-            selected = selectedPage == 0,
-            onClick = { onSelectPage(0) }
-        )
-        DeckUnderlineTab(
-            label = "$cleanApp Keys",
-            selected = selectedPage == 1,
-            onClick = { onSelectPage(1) }
-        )
+    val activeIcon = remember(session.activeBundleId, session.macApps) {
+        session.macApps.firstOrNull {
+            it.bundleId.equals(session.activeBundleId, ignoreCase = true)
+        }?.iconBase64
     }
-}
-
-@Composable
-private fun DeckUnderlineTab(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
     Column(
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = label,
-            color = if (selected) DeckColors.InkPrimary else DeckColors.InkMuted,
-            fontFamily = DeckFonts.Interface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Box(
+        Row(
             modifier = Modifier
-                .width(if (selected) 24.dp else 0.dp)
-                .height(2.dp)
-                .clip(CircleShape)
-                .background(DeckColors.SignalRed)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(DeckColors.Surface)
+                .border(1.dp, DeckColors.Hairline, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                MacAppIcon(
+                    bundleId = session.activeBundleId.ifBlank { session.activeAppName },
+                    appName = session.activeAppName,
+                    iconBase64 = activeIcon,
+                    size = 24.dp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = session.activeAppName.ifBlank { session.activeProfile.name },
+                        color = DeckColors.InkPrimary,
+                        fontFamily = DeckFonts.Interface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${session.activeProfile.name.uppercase()} · ${session.activeProfile.actions.size} KEYS",
+                        color = DeckColors.InkMuted,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(DeckColors.SurfaceRecessed)
+                    .border(1.dp, DeckColors.Hairline, RoundedCornerShape(8.dp))
+                    .clickable(onClick = onBackToSystem)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to System Controls",
+                    tint = DeckColors.InkSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "System",
+                    color = DeckColors.InkSecondary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        MorphingKeycapGrid(
+            profile = session.activeProfile,
+            columns = 2,
+            feedbackMap = session.actionFeedback,
+            onKeyPressDown = onKeyPressDown,
+            onInvokeAction = onInvokeAction,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
         )
     }
 }
@@ -675,10 +726,11 @@ private fun HeaderTitleBlock(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeIcon = remember(session.activeBundleId, session.macApps) {
-        session.macApps.firstOrNull {
-            it.bundleId.equals(session.activeBundleId, ignoreCase = true)
-        }?.iconBase64
+    val displayMacName = remember(session.hostName) {
+        session.hostName
+            .removeSuffix(".local")
+            .replace("-", " ")
+            .ifBlank { "PhoneDeck" }
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -688,35 +740,32 @@ private fun HeaderTitleBlock(
             .clickable(onClick = onClick)
             .padding(vertical = 2.dp)
     ) {
-        MacAppIcon(
-            bundleId = session.activeBundleId.ifBlank { session.activeAppName },
-            appName = session.activeAppName,
-            iconBase64 = activeIcon,
-            size = 24.dp
-        )
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(DeckColors.Surface)
+                .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LaptopMac,
+                contentDescription = null,
+                tint = DeckColors.InkPrimary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = session.activeAppName,
-                    color = DeckColors.InkPrimary,
-                    fontFamily = DeckFonts.Interface,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 17.sp,
-                    letterSpacing = (-0.3).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Switch or open Mac app",
-                    tint = DeckColors.InkMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Text(
+                text = displayMacName,
+                color = DeckColors.InkPrimary,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                letterSpacing = (-0.3).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!session.toastMessage.isNullOrBlank()) {
                 Text(
                     text = session.toastMessage,

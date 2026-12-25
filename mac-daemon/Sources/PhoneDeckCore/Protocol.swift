@@ -740,6 +740,7 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
     public let mediaSource: String
     public let mediaPlaying: Bool
     public let mediaSources: [MediaSourceItem]
+    public let mediaArtworkBase64: String?
     public let nightShiftEnabled: Bool
     public let keepAwakeEnabled: Bool
     public let audioOutputName: String
@@ -757,6 +758,7 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         mediaSource: String = "",
         mediaPlaying: Bool = false,
         mediaSources: [MediaSourceItem] = [],
+        mediaArtworkBase64: String? = nil,
         nightShiftEnabled: Bool = false,
         keepAwakeEnabled: Bool = false,
         audioOutputName: String = "",
@@ -773,6 +775,7 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         self.mediaSource = mediaSource
         self.mediaPlaying = mediaPlaying
         self.mediaSources = mediaSources
+        self.mediaArtworkBase64 = mediaArtworkBase64
         self.nightShiftEnabled = nightShiftEnabled
         self.keepAwakeEnabled = keepAwakeEnabled
         self.audioOutputName = audioOutputName

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -55,35 +56,53 @@ import com.phonedeck.app.ui.theme.DeckColors
 import com.phonedeck.app.ui.theme.DeckFonts
 
 /**
- * Compact 1-tap horizontal Mac Dock inside the Deck tab:
- * shows real icons of currently running Mac apps (red dot under the frontmost app)
- * plus a trailing "+" button to search and open any installed Mac app.
+ * Unified Loupedeck / Stream Deck Profile Rail:
+ * [System] | [Running Mac App Icons] | [+]
+ *
+ * - Tapping "System" displays the Mac Control Console (Media, Vol/Bri, Audio, Tools, Clipboard).
+ * - Tapping any Mac app icon switches focus on Mac AND immediately opens that app's Keys.
+ * - Tapping "+" opens the full searchable Mac App Launcher and jumps to the launched app's Keys.
  */
 @Composable
-fun RunningAppsDockBar(
+fun DeckProfileRail(
     apps: List<MacAppItem>,
     activeBundleId: String,
-    onSwitchApp: (MacAppItem) -> Unit,
+    isSystemSelected: Boolean,
+    onSelectSystem: () -> Unit,
+    onSelectApp: (MacAppItem) -> Unit,
     onOpenAllApps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val runningApps = remember(apps, activeBundleId) {
-        val running = apps.filter { it.isRunning || it.bundleId.equals(activeBundleId, ignoreCase = true) }
-        if (running.isNotEmpty()) running else apps.take(6)
+    val railApps = remember(apps, activeBundleId) {
+        val visible = apps.filterNot { it.bundleId.startsWith("com.phonedeck", ignoreCase = true) }
+        val running = visible.filter { it.isRunning || it.bundleId.equals(activeBundleId, ignoreCase = true) }
+        if (running.isNotEmpty()) running else visible.take(6)
     }
 
-    val barShape = RoundedCornerShape(12.dp)
+    val barShape = RoundedCornerShape(13.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(50.dp)
             .clip(barShape)
             .background(DeckColors.SurfaceRecessed)
             .border(1.dp, DeckColors.Hairline, barShape)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        SystemRailChip(
+            selected = isSystemSelected,
+            onClick = onSelectSystem
+        )
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(22.dp)
+                .background(DeckColors.HairlineStrong)
+        )
+
         LazyRow(
             modifier = Modifier
                 .weight(1f)
@@ -91,47 +110,21 @@ fun RunningAppsDockBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(runningApps, key = { it.bundleId }) { app ->
+            items(railApps, key = { it.bundleId }) { app ->
                 val isFront = app.isFrontmost || app.bundleId.equals(activeBundleId, ignoreCase = true)
-                val itemShape = RoundedCornerShape(9.dp)
-                Column(
-                    modifier = Modifier
-                        .size(width = 40.dp, height = 38.dp)
-                        .clip(itemShape)
-                        .background(if (isFront) DeckColors.SurfaceRaised else DeckColors.Canvas.copy(alpha = 0.45f))
-                        .border(
-                            width = 1.dp,
-                            color = if (isFront) DeckColors.HairlineStrong else DeckColors.Hairline.copy(alpha = 0.65f),
-                            shape = itemShape
-                        )
-                        .clickable { onSwitchApp(app) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    MacAppIcon(
-                        bundleId = app.bundleId,
-                        appName = app.name,
-                        iconBase64 = app.iconBase64,
-                        size = 24.dp
-                    )
-                    if (isFront) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(width = 10.dp, height = 2.dp)
-                                .clip(CircleShape)
-                                .background(DeckColors.SignalRed)
-                        )
-                    }
-                }
+                AppRailIconButton(
+                    app = app,
+                    isFrontOnMac = isFront,
+                    isSelectedView = !isSystemSelected && isFront,
+                    onClick = { onSelectApp(app) }
+                )
             }
         }
 
-        // Trailing "+" button to open any installed Mac app
         val addShape = RoundedCornerShape(9.dp)
         Box(
             modifier = Modifier
-                .size(width = 38.dp, height = 38.dp)
+                .size(width = 36.dp, height = 38.dp)
                 .clip(addShape)
                 .background(DeckColors.Surface)
                 .border(1.dp, DeckColors.HairlineStrong, addShape)
@@ -143,6 +136,109 @@ fun RunningAppsDockBar(
                 contentDescription = "Open Mac app",
                 tint = DeckColors.InkPrimary,
                 modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SystemRailChip(
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Row(
+        modifier = Modifier
+            .height(38.dp)
+            .clip(shape)
+            .background(if (selected) DeckColors.SurfaceInverted else DeckColors.Surface)
+            .border(
+                width = 1.dp,
+                color = if (selected) DeckColors.SurfaceInverted else DeckColors.Hairline,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SignalRed)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = null,
+                tint = DeckColors.InkSecondary,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Text(
+            text = "System",
+            color = if (selected) DeckColors.Canvas else DeckColors.InkSecondary,
+            fontFamily = DeckFonts.Interface,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 12.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun AppRailIconButton(
+    app: MacAppItem,
+    isFrontOnMac: Boolean,
+    isSelectedView: Boolean,
+    onClick: () -> Unit
+) {
+    val itemShape = RoundedCornerShape(9.dp)
+    val bgColor = when {
+        isSelectedView -> DeckColors.SurfaceRaised
+        isFrontOnMac -> DeckColors.Surface
+        else -> DeckColors.Canvas.copy(alpha = 0.45f)
+    }
+    val borderColor = when {
+        isSelectedView -> DeckColors.InkPrimary
+        isFrontOnMac -> DeckColors.HairlineStrong
+        else -> DeckColors.Hairline.copy(alpha = 0.65f)
+    }
+    val borderWidth = if (isSelectedView) 1.5.dp else 1.dp
+
+    Column(
+        modifier = Modifier
+            .size(width = 40.dp, height = 38.dp)
+            .clip(itemShape)
+            .background(bgColor)
+            .border(borderWidth, borderColor, itemShape)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        MacAppIcon(
+            bundleId = app.bundleId,
+            appName = app.name,
+            iconBase64 = app.iconBase64,
+            size = 24.dp
+        )
+        if (isSelectedView) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .size(width = 14.dp, height = 2.5.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.SignalRed)
+            )
+        } else if (isFrontOnMac) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .size(3.5.dp)
+                    .clip(CircleShape)
+                    .background(DeckColors.InkMuted)
             )
         }
     }

@@ -326,6 +326,7 @@ data class SystemControlStatePayload(
     val mediaSource: String = "",
     val mediaPlaying: Boolean = false,
     val mediaSources: List<MediaSourceItem> = emptyList(),
+    val mediaArtworkBase64: String? = null,
     val nightShiftEnabled: Boolean = false,
     val keepAwakeEnabled: Boolean = false,
     val audioOutputName: String = "",
