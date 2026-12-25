@@ -884,7 +884,7 @@ private fun TactileScrubFaderRow(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(localFraction.coerceIn(0f, 1f))
-                    .background(fillColor.copy(alpha = if (isLightFill) 0.24f else 0.88f))
+                    .background(if (isLightFill) Color(0xFF34343D) else fillColor)
             )
             Row(
                 modifier = Modifier
@@ -1054,25 +1054,13 @@ private fun DeckToolKeycap(
 ) {
     val shape = RoundedCornerShape(14.dp)
     val invertedLight = activeState && activeColor == DeckColors.SurfaceInverted
-    val bgBrush = when {
-        activeState -> Brush.verticalGradient(listOf(activeColor, activeColor))
-        else -> Brush.verticalGradient(listOf(Color(0xFF17171C), Color(0xFF0E0E12)))
-    }
-    val borderBrush = when {
-        activeState -> Brush.verticalGradient(listOf(activeColor, activeColor))
-        else -> Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0EFFFFFF)))
-    }
+    val bgColor = if (activeState) activeColor else DeckColors.Surface
+    val borderColor = if (activeState) activeColor else DeckColors.Hairline
     val primaryInk = if (invertedLight) DeckColors.Canvas else DeckColors.InkPrimary
     val subInk = when {
         invertedLight -> DeckColors.Canvas.copy(alpha = 0.62f)
-        activeState -> DeckColors.InkPrimary.copy(alpha = 0.80f)
+        activeState -> DeckColors.InkPrimary.copy(alpha = 0.82f)
         else -> DeckColors.InkMuted
-    }
-    val iconWellBg = when {
-        invertedLight -> DeckColors.Canvas.copy(alpha = 0.10f)
-        activeState -> Color.Black.copy(alpha = 0.20f)
-        danger -> DeckColors.SignalRed.copy(alpha = 0.14f)
-        else -> Color.White.copy(alpha = 0.06f)
     }
     val iconTint = when {
         invertedLight -> DeckColors.Canvas
@@ -1085,27 +1073,19 @@ private fun DeckToolKeycap(
         modifier = modifier
             .height(54.dp)
             .clip(shape)
-            .background(bgBrush)
-            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .background(bgColor)
+            .border(width = 1.dp, color = borderColor, shape = shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(iconWellBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(17.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = iconTint,
+            modifier = Modifier.size(19.dp)
+        )
 
         Column(
             modifier = Modifier.weight(1f),
@@ -1116,7 +1096,7 @@ private fun DeckToolKeycap(
                 color = primaryInk,
                 fontFamily = DeckFonts.Interface,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 letterSpacing = (-0.2).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

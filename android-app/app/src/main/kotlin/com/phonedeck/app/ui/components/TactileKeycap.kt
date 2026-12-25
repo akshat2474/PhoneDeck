@@ -56,10 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,21 +100,19 @@ fun TactileKeycap(
     val isFeaturedPrimary = keyIndex == 1 && !isDestructive
     val inverted = isPressed || feedback.toggleActive
 
-    val shape = RoundedCornerShape(16.dp)
-    val bgBrush = when {
-        inverted -> Brush.verticalGradient(listOf(DeckColors.SurfaceInverted, DeckColors.SurfaceInverted))
-        isFeaturedPrimary -> Brush.verticalGradient(listOf(Color(0xFF1F1F26), Color(0xFF131318)))
-        feedback.state == ActionVisualState.PENDING -> Brush.verticalGradient(listOf(Color(0xFF1D1D24), Color(0xFF15151B)))
-        else -> Brush.verticalGradient(listOf(Color(0xFF16161B), Color(0xFF0D0D11)))
+    val shape = RoundedCornerShape(14.dp)
+    val bgColor = when {
+        inverted -> DeckColors.SurfaceInverted
+        isFeaturedPrimary -> DeckColors.SurfaceRaised
+        feedback.state == ActionVisualState.PENDING -> DeckColors.SurfaceRaised
+        else -> DeckColors.Surface
     }
-    val borderBrush = when {
-        inverted -> Brush.verticalGradient(listOf(DeckColors.SurfaceInverted, DeckColors.SurfaceInverted))
-        feedback.state == ActionVisualState.ERROR -> Brush.verticalGradient(listOf(DeckColors.SignalRed, DeckColors.SignalRed))
-        feedback.state == ActionVisualState.SUCCESS -> Brush.verticalGradient(
-            listOf(DeckColors.SemanticPositive.copy(alpha = 0.85f), DeckColors.SemanticPositive.copy(alpha = 0.4f))
-        )
-        isFeaturedPrimary -> Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x16FFFFFF)))
-        else -> Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x0DFFFFFF)))
+    val borderColor = when {
+        inverted -> DeckColors.SurfaceInverted
+        feedback.state == ActionVisualState.ERROR -> DeckColors.SignalRed
+        feedback.state == ActionVisualState.SUCCESS -> DeckColors.SemanticPositive
+        isFeaturedPrimary -> DeckColors.HairlineStrong
+        else -> DeckColors.Hairline
     }
     val ledColor = when {
         feedback.state == ActionVisualState.ERROR -> DeckColors.SignalRed
@@ -131,12 +125,6 @@ fun TactileKeycap(
     }
     val primaryInk = if (inverted) DeckColors.Canvas else DeckColors.InkPrimary
     val mutedInk = if (inverted) DeckColors.Canvas.copy(alpha = 0.58f) else DeckColors.InkMuted
-    val iconWellBg = when {
-        inverted -> DeckColors.Canvas.copy(alpha = 0.10f)
-        isDestructive -> DeckColors.SignalRed.copy(alpha = 0.14f)
-        isFeaturedPrimary -> Color.White.copy(alpha = 0.11f)
-        else -> Color.White.copy(alpha = 0.06f)
-    }
     val iconTint = when {
         inverted -> DeckColors.Canvas
         isDestructive -> DeckColors.SignalRed
@@ -148,21 +136,10 @@ fun TactileKeycap(
             .graphicsLayer {
                 scaleX = pressScale.value
                 scaleY = pressScale.value
-                translationY = (1f - pressScale.value) * 52f
             }
             .clip(shape)
-            .background(bgBrush)
-            .drawBehind {
-                if (!inverted) {
-                    // Subtle anodized bottom socket lip for real physical keycap depth
-                    drawRect(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        topLeft = Offset(0f, size.height - 3.dp.toPx()),
-                        size = Size(size.width, 3.dp.toPx())
-                    )
-                }
-            }
-            .border(1.dp, borderBrush, shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .pointerInput(action.id) {
                 while (true) {
                     awaitPointerEventScope {
@@ -171,7 +148,7 @@ fun TactileKeycap(
                         latestOnPressDown()
                         scope.launch {
                             pressScale.animateTo(
-                                targetValue = 0.96f,
+                                targetValue = 0.97f,
                                 animationSpec = tween(DeckMotion.FastMs, easing = DeckMotion.EaseOut)
                             )
                         }
@@ -195,26 +172,18 @@ fun TactileKeycap(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top row: Anchored recessed icon well on left + Shortcut badge / status LED on right
+            // Top row: Direct flat icon on left + shortcut badge / status dot on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(iconWellBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = resolveActionIcon(action.icon),
-                        contentDescription = action.label,
-                        tint = iconTint,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = resolveActionIcon(action.icon),
+                    contentDescription = action.label,
+                    tint = iconTint,
+                    modifier = Modifier.size(21.dp)
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
