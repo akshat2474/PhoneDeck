@@ -1,0 +1,1328 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PhoneDeck | 120Hz Mac remote screen and hardware console for Android</title>
+  <meta name="description" content="Turn your Android phone into a 120Hz Mac remote screen, OLED hardware control console, two way clipboard bridge, and SHA256 verified file hub over local USB or WiFi.">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PhoneDeck | 120Hz Mac remote screen and hardware console for Android">
+  <meta property="og:description" content="Native Swift 6 macOS daemon and 120Hz Jetpack Compose Android console. Zero cloud servers, open source, free to download.">
+  <meta property="og:image" content="/assets/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="PhoneDeck for macOS and Android">
+  <meta name="twitter:description" content="120Hz zero copy H.264 Mac mirror, tactile OLED hardware controls, clipboard bridge, and two way binary file transfer.">
+  <meta name="twitter:image" content="/assets/og-image.jpg">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PhoneDeck",
+    "operatingSystem": "macOS 15+, Android 10+",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "1.0.0",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "downloadUrl": "https://github.com/akshat2474/PhoneDeck/releases/tag/v1.0.0"
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface-1: #181818;
+      --surface-2: #1F1F1F;
+      --surface-3: #272727;
+      --surface-4: #313131;
+      --border: #272727;
+      --border-strong: #313131;
+      --ink: #F4F4F6;
+      --ink-secondary: #9C9CA6;
+      --ink-muted: #6C6C76;
+      --red: #D71921;
+      --green: #2DD483;
+      --amber: #E5A024;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; background-color: var(--bg); color: var(--ink); }
+    body {
+      background-color: var(--bg);
+      background-image: radial-gradient(#1F1F1F 1px, transparent 1px);
+      background-size: 24px 24px;
+      color: var(--ink);
+      font-family: 'Geist', system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 24px;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+
+    .mono { font-family: 'Geist Mono', monospace; font-variant-numeric: tabular-nums; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
+    /* Skip link */
+    .skip-link {
+      position: fixed; top: 16px; left: 16px; z-index: 200;
+      background-color: var(--ink); color: #000000;
+      padding: 8px 16px; border-radius: 12px;
+      font-size: 14px; line-height: 20px; font-weight: 600; text-decoration: none;
+      transform: translateY(-200%);
+      transition: transform 300ms var(--ease);
+    }
+    .skip-link:focus { transform: translateY(0); outline: 2px solid var(--red); outline-offset: 2px; }
+
+    /* Container */
+    .container { width: 100%; max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Floating Centered Nav */
+    .nav-wrap {
+      position: fixed; top: 16px; left: 0; right: 0; z-index: 100;
+      display: flex; justify-content: center; padding: 0 16px;
+      pointer-events: none;
+    }
+    .nav {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 24px;
+      background-color: rgba(24, 24, 24, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 8px 12px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 8px;
+      text-decoration: none; color: var(--ink);
+      font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.02em;
+      padding: 4px 8px; border-radius: 8px;
+    }
+    .brand img { width: 24px; height: 24px; border-radius: 6px; display: block; }
+    .nav-links { display: flex; align-items: center; gap: 4px; list-style: none; }
+    .nav-links a {
+      display: inline-block; padding: 8px 12px; border-radius: 8px;
+      color: var(--ink-secondary); text-decoration: none;
+      font-size: 14px; line-height: 20px; font-weight: 500;
+      transition: color 300ms var(--ease), background-color 300ms var(--ease);
+    }
+    .nav-links a:hover, .nav-links a[aria-current="true"] {
+      color: var(--ink); background-color: var(--surface-2);
+    }
+    .nav-cta {
+      display: inline-flex; align-items: center; gap: 8px;
+      background-color: var(--ink); color: #000000;
+      text-decoration: none; font-size: 14px; line-height: 20px; font-weight: 600;
+      padding: 8px 12px; border-radius: 8px;
+      transition: transform 300ms var(--ease), opacity 300ms var(--ease);
+    }
+    .nav-cta:hover { opacity: 0.9; }
+    .nav-cta:active { transform: scale(0.98); }
+
+    /* Mobile menu button */
+    .menu-toggle {
+      display: none; width: 40px; height: 40px; border-radius: 8px;
+      border: 1px solid var(--border-strong); background-color: var(--surface-2);
+      color: var(--ink); cursor: pointer; align-items: center; justify-content: center;
+      position: relative;
+    }
+    .menu-lines { width: 18px; height: 12px; position: relative; }
+    .menu-lines span {
+      position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px;
+      background-color: var(--ink);
+      transition: transform 500ms var(--ease), opacity 300ms var(--ease);
+    }
+    .menu-lines span:first-child { top: 2px; }
+    .menu-lines span:last-child { bottom: 2px; }
+    .menu-toggle[aria-expanded="true"] .menu-lines span:first-child { transform: translateY(3px) rotate(45deg); }
+    .menu-toggle[aria-expanded="true"] .menu-lines span:last-child { transform: translateY(-3px) rotate(-45deg); }
+
+    /* Full height mobile menu */
+    .mobile-drawer {
+      position: fixed; inset: 0; z-index: 90;
+      background-color: rgba(0, 0, 0, 0.94);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      display: flex; flex-direction: column; justify-content: center; gap: 16px;
+      padding: 96px 32px 48px;
+      opacity: 0; pointer-events: none;
+      transition: opacity 500ms var(--ease);
+    }
+    .mobile-drawer[data-open="true"] { opacity: 1; pointer-events: auto; }
+    .mobile-drawer a {
+      color: var(--ink); text-decoration: none;
+      font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.02em;
+      padding: 12px 0;
+      opacity: 0; transform: translateY(24px);
+      transition: opacity 500ms var(--ease), transform 500ms var(--ease);
+    }
+    .mobile-drawer[data-open="true"] a { opacity: 1; transform: translateY(0); }
+    .mobile-drawer[data-open="true"] a:nth-child(1) { transition-delay: 60ms; }
+    .mobile-drawer[data-open="true"] a:nth-child(2) { transition-delay: 120ms; }
+    .mobile-drawer[data-open="true"] a:nth-child(3) { transition-delay: 180ms; }
+    .mobile-drawer[data-open="true"] a:nth-child(4) { transition-delay: 240ms; }
+    .mobile-drawer[data-open="true"] a:nth-child(5) { transition-delay: 300ms; }
+
+    /* Focus rings */
+    a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible {
+      outline: 2px solid var(--ink); outline-offset: 3px;
+    }
+
+    /* Buttons */
+    .btn-primary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background-color: var(--ink); color: #000000;
+      font-size: 16px; line-height: 24px; font-weight: 600;
+      text-decoration: none; border: 1px solid var(--ink);
+      padding: 8px 16px; border-radius: 12px; cursor: pointer;
+      transition: transform 300ms var(--ease), opacity 300ms var(--ease);
+    }
+    .btn-primary:hover { opacity: 0.9; }
+    .btn-primary:active { transform: scale(0.98); }
+
+    .btn-secondary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background-color: var(--surface-2); color: var(--ink);
+      font-size: 14px; line-height: 20px; font-weight: 600;
+      text-decoration: none; border: 1px solid var(--border-strong);
+      padding: 8px 12px; border-radius: 12px; cursor: pointer;
+      transition: transform 300ms var(--ease), background-color 300ms var(--ease);
+    }
+    .btn-secondary:hover { background-color: var(--surface-3); }
+    .btn-secondary:active { transform: scale(0.98); }
+
+    /* Hero */
+    .hero { padding: 128px 0 80px; }
+    .hero-head { max-width: 680px; margin: 0 auto 48px; text-align: center; }
+    .kicker {
+      display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 9999px; padding: 4px 12px; max-width: 100%;
+      font-size: 12px; line-height: 16px; letter-spacing: 0.06em; color: var(--ink-secondary);
+      margin-bottom: 24px;
+    }
+    .dot-red { width: 8px; height: 8px; border-radius: 9999px; background-color: var(--red); flex-shrink: 0; }
+    .dot-green { width: 8px; height: 8px; border-radius: 9999px; background-color: var(--green); flex-shrink: 0; }
+    .hero h1 {
+      font-size: 60px; line-height: 1; font-weight: 600; letter-spacing: -0.035em;
+      text-wrap: balance; margin-bottom: 24px;
+      background: linear-gradient(90deg, #FFFFFF 0%, #9B9B9B 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .hero-sub {
+      max-width: 680px; margin: 0 auto 32px;
+      font-size: 18px; line-height: 28px; color: var(--ink-secondary);
+      text-wrap: pretty;
+    }
+    .hero-actions { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+    .proof-strip {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 24px;
+      font-size: 12px; line-height: 16px; color: var(--ink-muted);
+    }
+
+    /* Hero Demo Stage */
+    .stage-frame {
+      background-color: var(--surface-1);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 16px;
+    }
+    .video-shell {
+      position: relative; width: 100%; aspect-ratio: 16 / 9;
+      background-color: #000000; border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden;
+    }
+    .video-shell video {
+      width: 100%; height: 100%; display: block; object-fit: cover;
+    }
+    .chapters {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+      margin-top: 16px;
+    }
+    .chapter-btn {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      text-align: left; cursor: pointer;
+      background-color: var(--surface-2); color: var(--ink-secondary);
+      border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 500;
+      transition: background-color 300ms var(--ease), color 300ms var(--ease), border-color 300ms var(--ease), transform 300ms var(--ease);
+    }
+    .chapter-btn:hover { background-color: var(--surface-3); color: var(--ink); }
+    .chapter-btn:active { transform: scale(0.98); }
+    .chapter-btn[aria-pressed="true"] {
+      background-color: var(--ink); color: #000000; border-color: var(--ink);
+    }
+    .chapter-btn .ch-num { font-size: 12px; line-height: 16px; opacity: 0.7; }
+
+    /* Section chrome */
+    section.block { padding: 80px 0; }
+    .section-head { max-width: 680px; margin-bottom: 48px; }
+    .section-label {
+      font-size: 12px; line-height: 16px; letter-spacing: 0.08em;
+      color: var(--ink-muted); margin-bottom: 12px; display: block;
+    }
+    .section-head h2 {
+      font-size: 36px; line-height: 40px; font-weight: 600; letter-spacing: -0.025em;
+      text-wrap: balance; margin-bottom: 12px;
+    }
+    .section-head p {
+      font-size: 16px; line-height: 24px; color: var(--ink-secondary); text-wrap: pretty;
+    }
+
+    /* Reveal animation */
+    .reveal {
+      opacity: 1; transform: translateY(0);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .js-ready .reveal {
+        opacity: 0; transform: translateY(32px);
+        transition: opacity 700ms var(--ease), transform 700ms var(--ease);
+      }
+      .js-ready .reveal.is-visible { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Interactive OLED Console Playground */
+    .playground {
+      display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 360px); gap: 24px;
+      align-items: stretch;
+    }
+    .mac-sim {
+      min-width: 0;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 24px; padding: 16px; display: flex; flex-direction: column; gap: 16px;
+    }
+    .mac-screen {
+      position: relative; flex: 1; min-height: 440px;
+      background-color: #000000; border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden; padding: 16px;
+      display: flex; flex-direction: column; justify-content: space-between;
+    }
+    .mac-dim-layer, .mac-warm-layer {
+      position: absolute; inset: 0; pointer-events: none;
+      transition: opacity 300ms var(--ease);
+    }
+    .mac-dim-layer { background-color: #000000; opacity: 0; z-index: 4; }
+    .mac-warm-layer { background-color: #E5A024; opacity: 0; mix-blend-mode: multiply; z-index: 5; }
+    .mac-menubar {
+      position: relative; z-index: 2;
+      display: flex; align-items: center; justify-content: space-between;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px;
+      font-size: 12px; line-height: 16px; color: var(--ink-secondary);
+    }
+    .mac-window {
+      position: relative; z-index: 2;
+      background-color: var(--surface-1); border: 1px solid var(--border-strong);
+      border-radius: 12px; padding: 16px; margin: 16px 0;
+      transition: transform 500ms var(--ease);
+    }
+    .mac-window[data-snap="left"] { transform: translateX(-8%) scale(0.94); }
+    .mac-window[data-snap="right"] { transform: translateX(8%) scale(0.94); }
+    .mac-window[data-snap="center"] { transform: scale(0.96); }
+    .mac-window[data-snap="max"] { transform: scale(1); }
+    .mac-win-top {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .mac-dots { display: flex; gap: 8px; }
+    .mac-dots span { width: 10px; height: 10px; border-radius: 9999px; background-color: var(--surface-4); }
+    .mac-win-title { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); }
+    .mac-telemetry {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+    }
+    .tel-cell {
+      background-color: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px;
+    }
+    .tel-label { font-size: 12px; line-height: 16px; color: var(--ink-muted); margin-bottom: 4px; display: block; }
+    .tel-val { font-size: 16px; line-height: 24px; font-weight: 600; color: var(--ink); }
+    .tel-bar {
+      height: 4px; border-radius: 9999px; background-color: var(--surface-4);
+      margin-top: 8px; overflow: hidden;
+    }
+    .tel-fill {
+      height: 100%; border-radius: 9999px; background-color: var(--ink);
+      transform-origin: left center;
+      transition: transform 300ms var(--ease), background-color 300ms var(--ease);
+    }
+    .tel-fill.red { background-color: var(--red); }
+    .mac-log {
+      position: relative; z-index: 2;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 12px; line-height: 16px;
+    }
+    .mac-log-msg { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mac-log-tag { color: var(--green); flex-shrink: 0; }
+
+    /* Authentic OLED Phone Deck Simulator */
+    .phone-sim {
+      min-width: 0;
+      background-color: #000000; border: 2px solid var(--border-strong);
+      border-radius: 28px; padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .phone-top {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; line-height: 16px;
+    }
+    .phone-host { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; line-height: 20px; }
+    .phone-mid { display: grid; grid-template-columns: 56px 56px minmax(0, 1fr); gap: 8px; }
+    .fader-col {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 12px; padding: 8px 4px;
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      user-select: none; touch-action: none;
+    }
+    .fader-val { font-size: 12px; line-height: 16px; color: var(--ink); }
+    .fader-track {
+      position: relative; width: 32px; height: 128px;
+      background-color: #000000; border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden; cursor: ns-resize;
+    }
+    .fader-fill {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 100%;
+      transform-origin: bottom center;
+      transition: transform 200ms var(--ease);
+    }
+    .fader-fill.vol { background-color: var(--red); }
+    .fader-fill.bri { background-color: var(--ink); }
+    .fader-lbl { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+
+    .tiles-2x2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .tile-btn {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px 8px; color: var(--ink);
+      display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start;
+      text-align: left; cursor: pointer; min-height: 88px;
+      font-family: inherit;
+      transition: background-color 300ms var(--ease), color 300ms var(--ease), border-color 300ms var(--ease), transform 300ms var(--ease);
+    }
+    .tile-btn:hover { background-color: var(--surface-2); }
+    .tile-btn:active { transform: scale(0.98); }
+    .tile-btn[data-state="active"] { background-color: var(--ink); color: #000000; border-color: var(--ink); }
+    .tile-btn[data-state="danger"] { background-color: var(--red); color: var(--ink); border-color: var(--red); }
+    .tile-title { font-size: 14px; line-height: 20px; font-weight: 600; }
+    .tile-sub { font-size: 12px; line-height: 16px; opacity: 0.7; }
+
+    .keycap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .keycap {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; color: var(--ink);
+      font-family: inherit; font-size: 14px; line-height: 20px; font-weight: 500;
+      text-align: left; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between;
+      transition: background-color 300ms var(--ease), transform 300ms var(--ease);
+    }
+    .keycap:hover { background-color: var(--surface-2); }
+    .keycap:active { transform: scale(0.98); background-color: var(--surface-3); }
+    .keycap-kbd { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+
+    .profile-rail {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 12px; padding: 4px;
+    }
+    .rail-btn {
+      background-color: transparent; border: none; border-radius: 8px;
+      padding: 8px 4px; color: var(--ink-secondary);
+      font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600;
+      cursor: pointer;
+      transition: background-color 300ms var(--ease), color 300ms var(--ease);
+    }
+    .rail-btn[aria-selected="true"] { background-color: var(--ink); color: #000000; }
+
+    /* Mandatory B11 Word-by-Word Tagline Reveal */
+    .tagline-section { padding: 96px 0; }
+    .tagline-text {
+      max-width: 680px; margin: 0 auto;
+      font-size: 48px; line-height: 1.12; font-weight: 600; letter-spacing: -0.03em;
+      text-wrap: balance;
+    }
+    .tagline-word {
+      display: inline-block; margin-right: 0.24em;
+      color: var(--ink); opacity: 0.28;
+      transition: opacity 500ms var(--ease);
+    }
+    .tagline-word.lit { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) {
+      .tagline-word { opacity: 1; }
+    }
+
+    /* Feature Bento Grid */
+    .bento-2x2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .feature-card {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 20px; padding: 32px;
+      display: flex; flex-direction: column; gap: 16px;
+    }
+    .icon-box {
+      width: 48px; height: 48px; border-radius: 12px;
+      background-color: var(--surface-2); border: 1px solid var(--border-strong);
+      display: grid; place-items: center; color: var(--ink);
+    }
+    .feature-card h3 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
+    .feature-card p { font-size: 16px; line-height: 24px; color: var(--ink-secondary); text-wrap: pretty; }
+    .spec-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
+    .spec-pill {
+      font-size: 12px; line-height: 16px; color: var(--ink-secondary);
+      background-color: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 4px 8px;
+    }
+
+    /* How it works 3-step row */
+    .steps-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .step-card {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 20px; padding: 24px;
+    }
+    .step-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 32px; height: 32px; border-radius: 8px;
+      background-color: var(--surface-2); border: 1px solid var(--border-strong);
+      font-size: 12px; line-height: 16px; color: var(--ink); margin-bottom: 16px;
+    }
+    .step-card h3 { font-size: 18px; line-height: 28px; font-weight: 600; margin-bottom: 8px; }
+    .step-card p { font-size: 14px; line-height: 20px; color: var(--ink-secondary); text-wrap: pretty; }
+
+    /* Downloads */
+    .download-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .dl-card {
+      min-width: 0;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 24px; padding: 32px;
+      display: flex; flex-direction: column; gap: 24px;
+    }
+    .dl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+    .dl-title { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+    .dl-meta { font-size: 14px; line-height: 20px; color: var(--ink-secondary); margin-top: 4px; }
+    .dl-size {
+      font-size: 12px; line-height: 16px; color: var(--ink);
+      background-color: var(--surface-2); border: 1px solid var(--border-strong);
+      border-radius: 8px; padding: 4px 12px; flex-shrink: 0;
+    }
+    .code-box {
+      min-width: 0;
+      background-color: #000000; border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .code-box code {
+      min-width: 0; flex: 1;
+      font-size: 12px; line-height: 16px; color: var(--ink-secondary);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .copy-btn {
+      background-color: var(--surface-2); color: var(--ink);
+      border: 1px solid var(--border-strong); border-radius: 8px;
+      padding: 4px 12px; font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 600;
+      cursor: pointer; flex-shrink: 0;
+      transition: background-color 300ms var(--ease), transform 300ms var(--ease);
+    }
+    .copy-btn:hover { background-color: var(--surface-3); }
+    .copy-btn:active { transform: scale(0.98); }
+    .dl-note { font-size: 14px; line-height: 20px; color: var(--ink-secondary); text-wrap: pretty; }
+    .risk-bar {
+      margin-top: 16px; background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px 24px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      font-size: 14px; line-height: 20px; color: var(--ink-secondary);
+    }
+    .risk-bar a { color: var(--ink); text-underline-offset: 4px; }
+
+    /* Native FAQ Accordion (Modern Web Guidance) */
+    .faq-list { display: flex; flex-direction: column; gap: 12px; max-width: 780px; }
+    .faq-list details {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 16px; padding: 0 24px;
+    }
+    .faq-list summary {
+      list-style: none; cursor: pointer;
+      display: flex; align-items: center; gap: 12px;
+      padding: 20px 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--ink);
+    }
+    .faq-list summary::-webkit-details-marker { display: none; }
+    .faq-list summary::before {
+      content: ""; width: 16px; height: 16px; flex-shrink: 0;
+      background-color: var(--ink-secondary);
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='24' d='m48 96 80 80 80-80'/%3E%3C/svg%3E") no-repeat center / contain;
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round' stroke-width='24' d='m48 96 80 80 80-80'/%3E%3C/svg%3E") no-repeat center / contain;
+      rotate: -90deg;
+    }
+    .faq-list details[open] > summary::before { rotate: 0deg; background-color: var(--ink); }
+    @media (prefers-reduced-motion: no-preference) {
+      .faq-list summary::before { transition: rotate 300ms var(--ease); }
+      .faq-list details::details-content {
+        interpolate-size: allow-keywords;
+        overflow: clip;
+        contain: layout;
+        transition: block-size 300ms var(--ease), content-visibility 300ms allow-discrete, display 300ms allow-discrete;
+      }
+      .faq-list details:not([open])::details-content { block-size: 0; }
+    }
+    .faq-body {
+      padding-bottom: 20px; padding-left: 28px;
+      font-size: 14px; line-height: 20px; color: var(--ink-secondary); text-wrap: pretty;
+    }
+
+    /* Final CTA */
+    .final-cta {
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 24px; padding: 64px 32px; text-align: center;
+    }
+    .final-cta img { width: 64px; height: 64px; border-radius: 16px; margin-bottom: 24px; }
+    .final-cta h2 {
+      max-width: 680px; margin: 0 auto 12px;
+      font-size: 48px; line-height: 1; font-weight: 600; letter-spacing: -0.03em; text-wrap: balance;
+    }
+    .final-cta p {
+      max-width: 560px; margin: 0 auto 32px;
+      font-size: 16px; line-height: 24px; color: var(--ink-secondary); text-wrap: pretty;
+    }
+
+    /* Footer */
+    footer { padding: 48px 0 64px; }
+    .footer-inner {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+      background-color: var(--surface-1); border: 1px solid var(--border);
+      border-radius: 16px; padding: 16px 24px;
+      font-size: 14px; line-height: 20px; color: var(--ink-muted);
+    }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 24px; list-style: none; }
+    .footer-links a {
+      color: var(--ink-secondary); text-decoration: none;
+      transition: color 300ms var(--ease);
+    }
+    .footer-links a:hover { color: var(--ink); }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .playground { grid-template-columns: 1fr; }
+      .bento-2x2, .steps-3, .download-grid { grid-template-columns: 1fr; }
+      .chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .nav-links, .nav-cta { display: none; }
+      .menu-toggle { display: inline-flex; }
+      .nav { width: 100%; justify-content: space-between; }
+      .hero { padding: 112px 0 64px; }
+      .hero h1 { font-size: 36px; line-height: 40px; }
+      .tagline-text { font-size: 30px; line-height: 36px; }
+      .final-cta h2 { font-size: 36px; line-height: 40px; }
+      .chapters { grid-template-columns: 1fr; }
+      .dl-card { padding: 24px; }
+      .mac-telemetry { grid-template-columns: 1fr; }
+      .mac-menubar { flex-direction: column; align-items: flex-start; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="Primary navigation">
+      <a class="brand" href="#top" aria-current="page">
+        <img src="/assets/icon.png" alt="PhoneDeck icon" width="24" height="24">
+        <span>PhoneDeck</span>
+      </a>
+      <ul class="nav-links">
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#console">Console</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+      <a class="nav-cta" href="#download">Download v1.0.0</a>
+      <button class="menu-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobile-drawer">
+        <span class="menu-lines" aria-hidden="true"><span></span><span></span></span>
+      </button>
+    </nav>
+  </header>
+
+  <div class="mobile-drawer" id="mobile-drawer" data-open="false" aria-hidden="true">
+    <a href="#demo">Demo</a>
+    <a href="#console">Interactive console</a>
+    <a href="#features">Features</a>
+    <a href="#faq">FAQ</a>
+    <a href="#download">Download v1.0.0</a>
+  </div>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container">
+        <div class="hero-head">
+          <div class="kicker mono">
+            <span class="dot-red" aria-hidden="true"></span>
+            <span>VERSION 1.0.0 · MACOS 15 AND ANDROID 10</span>
+          </div>
+          <h1>Control your Mac<br>from your Android<br>at 120Hz.</h1>
+          <p class="hero-sub">Turn your Android phone into a low latency Mac remote screen, tactile hardware console, live clipboard bridge, and two way file hub over USB or local WiFi.</p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="#download">
+              <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M128 32v120m0 0-48-48m48 48 48-48M40 168v32a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-32"/></svg>
+              <span>Download PhoneDeck v1.0.0</span>
+            </a>
+            <div class="proof-strip mono">
+              <span>Swift 6 + Jetpack Compose</span>
+              <span>Up to 48 Mbps H.264</span>
+              <span>Zero cloud servers</span>
+              <span>Open source</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-frame" id="demo">
+          <div class="video-shell">
+            <video id="hero-video" controls preload="metadata" playsinline width="1920" height="1080" poster="/assets/demo-poster.jpg">
+              <source src="/assets/demo-web.mp4" type="video/mp4">
+              Your browser does not support HTML5 video. Watch the release demo on GitHub.
+            </video>
+          </div>
+          <div class="chapters" role="group" aria-label="Jump to demo chapter">
+            <button class="chapter-btn" type="button" data-seek="2.6" aria-pressed="false"><span>Auto connect launcher</span><span class="ch-num mono">01</span></button>
+            <button class="chapter-btn" type="button" data-seek="8.4" aria-pressed="false"><span>Live media detection</span><span class="ch-num mono">02</span></button>
+            <button class="chapter-btn" type="button" data-seek="17.2" aria-pressed="false"><span>Sound and display</span><span class="ch-num mono">03</span></button>
+            <button class="chapter-btn" type="button" data-seek="26.2" aria-pressed="false"><span>Mic, awake and audio</span><span class="ch-num mono">04</span></button>
+            <button class="chapter-btn" type="button" data-seek="34.6" aria-pressed="false"><span>Window snap and shot</span><span class="ch-num mono">05</span></button>
+            <button class="chapter-btn" type="button" data-seek="43.7" aria-pressed="false"><span>Auto morphing decks</span><span class="ch-num mono">06</span></button>
+            <button class="chapter-btn" type="button" data-seek="52.5" aria-pressed="false"><span>120Hz remote screen</span><span class="ch-num mono">07</span></button>
+            <button class="chapter-btn" type="button" data-seek="61.3" aria-pressed="false"><span>Dual clipboard paste</span><span class="ch-num mono">08</span></button>
+            <button class="chapter-btn" type="button" data-seek="68.7" aria-pressed="false"><span>Two way binary files</span><span class="ch-num mono">09</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" id="console" aria-labelledby="console-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-label mono">INTERACTIVE CONSOLE PREVIEW</span>
+          <h2 id="console-heading">Try the hardware deck right here</h2>
+          <p>Drag the red volume and white brightness faders, toggle Night Shift, Mic, or Keep Awake, and switch app profiles below to watch the simulated Mac respond in real time.</p>
+        </div>
+
+        <div class="playground">
+          <div class="mac-sim" aria-live="polite">
+            <div class="mac-screen">
+              <div class="mac-dim-layer" id="sim-dim"></div>
+              <div class="mac-warm-layer" id="sim-warm"></div>
+
+              <div class="mac-menubar mono">
+                <span id="sim-app-bar">Finder · MacBook Pro</span>
+                <span id="sim-status-bar">VOL 68% · BRI 78% · USB 0.7ms</span>
+              </div>
+
+              <div class="mac-window" id="sim-window" data-snap="max">
+                <div class="mac-win-top">
+                  <div class="mac-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <span class="mac-win-title" id="sim-win-title">System Control · macOS 15</span>
+                  <span class="mono" style="font-size:12px;color:var(--ink-muted)" id="sim-audio-out">MacBook Speakers</span>
+                </div>
+                <div class="mac-telemetry">
+                  <div class="tel-cell">
+                    <span class="tel-label mono">SYSTEM VOLUME</span>
+                    <span class="tel-val mono" id="sim-vol-readout">68%</span>
+                    <div class="tel-bar"><div class="tel-fill red" id="sim-vol-bar" style="transform:scaleX(0.68)"></div></div>
+                  </div>
+                  <div class="tel-cell">
+                    <span class="tel-label mono">DISPLAY PANEL</span>
+                    <span class="tel-val mono" id="sim-bri-readout">78% · Standard</span>
+                    <div class="tel-bar"><div class="tel-fill" id="sim-bri-bar" style="transform:scaleX(0.78)"></div></div>
+                  </div>
+                  <div class="tel-cell">
+                    <span class="tel-label mono">MICROPHONE INPUT</span>
+                    <span class="tel-val mono" id="sim-mic-readout">LIVE · 87%</span>
+                  </div>
+                  <div class="tel-cell">
+                    <span class="tel-label mono">PMSET CAFFEINATE</span>
+                    <span class="tel-val mono" id="sim-awake-readout">IDLE · Sleep normal</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mac-log mono">
+                <span class="mac-log-msg" id="sim-log">Ready · Tap any control on the right console</span>
+                <span class="mac-log-tag">LOCAL WS</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="phone-sim" aria-label="Interactive PhoneDeck OLED console">
+            <div class="phone-top">
+              <span class="phone-host"><span class="dot-green" aria-hidden="true"></span>MacBook Pro</span>
+              <span class="mono" style="color:var(--ink-muted)">CPU 14% · 120HZ</span>
+            </div>
+
+            <div class="phone-mid">
+              <div class="fader-col">
+                <span class="fader-val mono" id="fader-vol-txt">68%</span>
+                <div class="fader-track" id="fader-vol" role="slider" tabindex="0" aria-label="Mac volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="68">
+                  <div class="fader-fill vol" id="fader-vol-fill" style="transform:scaleY(0.68)"></div>
+                </div>
+                <span class="fader-lbl mono">VOL</span>
+              </div>
+
+              <div class="fader-col">
+                <span class="fader-val mono" id="fader-bri-txt">78%</span>
+                <div class="fader-track" id="fader-bri" role="slider" tabindex="0" aria-label="Mac brightness" aria-valuemin="15" aria-valuemax="100" aria-valuenow="78">
+                  <div class="fader-fill bri" id="fader-bri-fill" style="transform:scaleY(0.78)"></div>
+                </div>
+                <span class="fader-lbl mono">BRI</span>
+              </div>
+
+              <div class="tiles-2x2">
+                <button class="tile-btn" type="button" id="btn-audio">
+                  <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M224 128a96 96 0 0 0-192 0v56a24 24 0 0 0 24 24h16v-72H56m168 0v56a24 24 0 0 1-24 24h-16v-72h16"/></svg>
+                  <div><div class="tile-title">Audio</div><div class="tile-sub mono" id="sub-audio">Speakers</div></div>
+                </button>
+                <button class="tile-btn" type="button" id="btn-mic" data-state="idle">
+                  <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="88" y="24" width="80" height="128" rx="40"/><path d="M56 128a72 72 0 0 0 144 0m-72 72v32"/></svg>
+                  <div><div class="tile-title">Mic</div><div class="tile-sub mono" id="sub-mic">Live</div></div>
+                </button>
+                <button class="tile-btn" type="button" id="btn-awake" data-state="idle">
+                  <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M40 88h136v56a56 56 0 0 1-56 56H96a56 56 0 0 1-56-56V88Zm136 0h20a28 28 0 0 1 0 56h-20M88 24v28m40-28v28"/></svg>
+                  <div><div class="tile-title">Awake</div><div class="tile-sub mono" id="sub-awake">Off</div></div>
+                </button>
+                <button class="tile-btn" type="button" id="btn-night" data-state="idle">
+                  <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M216 148A92 92 0 0 1 108 40a92 92 0 1 0 108 108Z"/></svg>
+                  <div><div class="tile-title">Night</div><div class="tile-sub mono" id="sub-night">Off</div></div>
+                </button>
+              </div>
+            </div>
+
+            <div class="keycap-grid" id="sim-keycaps" aria-label="Active app keycaps"></div>
+
+            <div class="profile-rail" role="tablist" aria-label="App profile switcher">
+              <button class="rail-btn" type="button" role="tab" data-profile="system" aria-selected="true">System</button>
+              <button class="rail-btn" type="button" role="tab" data-profile="brave" aria-selected="false">Brave</button>
+              <button class="rail-btn" type="button" role="tab" data-profile="finder" aria-selected="false">Finder</button>
+              <button class="rail-btn" type="button" role="tab" data-profile="xcode" aria-selected="false">Xcode</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tagline-section" aria-label="Core philosophy">
+      <div class="container">
+        <p class="tagline-text" id="tagline-reveal">
+          Your phone already holds the sharpest OLED display on your desk. Turn it into a direct hardware link to your Mac with zero cloud servers and zero monthly fees.
+        </p>
+      </div>
+    </section>
+
+    <section class="block reveal" id="features" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-label mono">BUILT NATIVE FROM SILICON TO PIXEL</span>
+          <h2 id="features-heading">Everything a desk console should do</h2>
+          <p>Written in Swift 6 with zero third party Mac dependencies and Kotlin with Jetpack Compose on Android so every frame, tap, and transfer stays fast and local.</p>
+        </div>
+
+        <div class="bento-2x2">
+          <article class="feature-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><rect x="32" y="48" width="192" height="136" rx="16"/><path d="M160 224H96m32-40v40"/></svg>
+            </div>
+            <h3>120Hz zero copy remote screen</h3>
+            <p>ScreenCaptureKit feeds Apple Silicon VideoToolbox hardware H.264 up to 48 Mbps straight into an Android MediaCodec surface with touch, smooth scroll, right click, and remote keyboard input.</p>
+            <div class="spec-row mono">
+              <span class="spec-pill">VideoToolbox H.264</span>
+              <span class="spec-pill">48 Mbps @ 120Hz</span>
+              <span class="spec-pill">Sub 1ms USB RTT</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><path d="M64 40v176m64-176v176m64-176v176"/><circle cx="64" cy="96" r="16" fill="currentColor"/><circle cx="128" cy="160" r="16" fill="currentColor"/><circle cx="192" cy="112" r="16" fill="currentColor"/></svg>
+            </div>
+            <h3>Direct macOS hardware controls</h3>
+            <p>Slide system volume and display brightness, toggle Night Shift, mute the system microphone input to 0%, keep your Mac awake with caffeinate, and switch audio outputs without touching Settings.</p>
+            <div class="spec-row mono">
+              <span class="spec-pill">CoreAudio</span>
+              <span class="spec-pill">Night Shift</span>
+              <span class="spec-pill">Caffeinate</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><rect x="40" y="40" width="76" height="76" rx="12"/><rect x="140" y="40" width="76" height="76" rx="12"/><rect x="40" y="140" width="76" height="76" rx="12"/><rect x="140" y="140" width="76" height="76" rx="12"/></svg>
+            </div>
+            <h3>Auto morphing app profiles and media</h3>
+            <p>NSWorkspace detects app switches in milliseconds and swaps your eight keycaps across Brave, Finder, Xcode, Antigravity, VS Code, Chrome, and Discord while live media artwork updates automatically.</p>
+            <div class="spec-row mono">
+              <span class="spec-pill">Hot reload JSON</span>
+              <span class="spec-pill">Window snap</span>
+              <span class="spec-pill">Live artwork</span>
+            </div>
+          </article>
+
+          <article class="feature-card">
+            <div class="icon-box" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"><path d="M176 48h32v32m0-32L136 120M80 208H48v-32m0 32 72-72"/></svg>
+            </div>
+            <h3>Dual clipboard and binary file hub</h3>
+            <p>Copy on Mac and paste directly into the active Mac app from your phone, or browse your entire Mac Home directory tree and transfer SHA256 verified binary files into any Android folder.</p>
+            <div class="spec-row mono">
+              <span class="spec-pill">SHA256 verified</span>
+              <span class="spec-pill">Directory browser</span>
+              <span class="spec-pill">SAF folders</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" aria-labelledby="how-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-label mono">THREE MINUTE SETUP</span>
+          <h2 id="how-heading">Plug in, pair once, take control</h2>
+          <p>PhoneDeck remembers your Mac wallpaper card on launch, connects over USB loopback first, and fails over to local Bonjour WiFi when unplugged.</p>
+        </div>
+
+        <div class="steps-3">
+          <div class="step-card">
+            <span class="step-num mono">01</span>
+            <h3>Install the Mac app and APK</h3>
+            <p>Drag PhoneDeck.app into Applications on macOS 15+, grant Accessibility and Screen Recording once, and install the 3.3 MB Android APK.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num mono">02</span>
+            <h3>Pair with a 6 digit PIN or QR</h3>
+            <p>Scan the Menu Bar QR code or tap your discovered Mac card. Tokens are stored inside hardware backed Android Keystore with zero cloud sync.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num mono">03</span>
+            <h3>Run over USB or local WiFi</h3>
+            <p>Run adb reverse for sub millisecond USB streaming at 120Hz, or roam across your local network automatically through Bonjour discovery.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" id="download" aria-labelledby="download-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-label mono">RELEASE V1.0.0 · DIRECT BINARIES</span>
+          <h2 id="download-heading">Download PhoneDeck</h2>
+          <p>Prebuilt release binaries with verified SHA256 checksums hosted directly on GitHub Releases. Free and open source forever.</p>
+        </div>
+
+        <div class="download-grid">
+          <article class="dl-card">
+            <div class="dl-head">
+              <div>
+                <h3 class="dl-title">macOS Menu Bar App</h3>
+                <p class="dl-meta">macOS 15 Sequoia or newer · Apple Silicon (arm64)</p>
+              </div>
+              <span class="dl-size mono">3.9 MB · DMG</span>
+            </div>
+
+            <a class="btn-primary" href="https://github.com/akshat2474/PhoneDeck/releases/download/v1.0.0/PhoneDeck-1.0.0-macOS-arm64.dmg">
+              <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M128 32v120m0 0-48-48m48 48 48-48M40 168v32a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-32"/></svg>
+              <span>Download macOS DMG</span>
+            </a>
+
+            <div>
+              <p class="dl-note" style="margin-bottom:8px">First launch helper for unnotarized open source builds:</p>
+              <div class="code-box">
+                <code class="mono">xattr -cr /Applications/PhoneDeck.app</code>
+                <button class="copy-btn" type="button" data-copy="xattr -cr /Applications/PhoneDeck.app">Copy</button>
+              </div>
+            </div>
+
+            <div class="code-box">
+              <code class="mono">SHA256 d7e09c1ad725e41aaf00a9784cfa21e24d5b8b860dfa08fe654be0c566e8a0c7</code>
+              <button class="copy-btn" type="button" data-copy="d7e09c1ad725e41aaf00a9784cfa21e24d5b8b860dfa08fe654be0c566e8a0c7">Copy</button>
+            </div>
+          </article>
+
+          <article class="dl-card">
+            <div class="dl-head">
+              <div>
+                <h3 class="dl-title">Android Console App</h3>
+                <p class="dl-meta">Android 10 (API 29) or newer · 120Hz Compose UI</p>
+              </div>
+              <span class="dl-size mono">3.3 MB · APK</span>
+            </div>
+
+            <a class="btn-primary" href="https://github.com/akshat2474/PhoneDeck/releases/download/v1.0.0/PhoneDeck-1.0.0-android.apk">
+              <svg width="18" height="18" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M128 32v120m0 0-48-48m48 48 48-48M40 168v32a16 16 0 0 0 16 16h144a16 16 0 0 0 16-16v-32"/></svg>
+              <span>Download Android APK</span>
+            </a>
+
+            <div>
+              <p class="dl-note" style="margin-bottom:8px">Optional USB loopback command for sub millisecond latency:</p>
+              <div class="code-box">
+                <code class="mono">adb reverse tcp:7742 tcp:7742</code>
+                <button class="copy-btn" type="button" data-copy="adb reverse tcp:7742 tcp:7742">Copy</button>
+              </div>
+            </div>
+
+            <div class="code-box">
+              <code class="mono">SHA256 a5643390922050c4777c37ff51cbf0ad852da7b72cda43301df219e8266af70f</code>
+              <button class="copy-btn" type="button" data-copy="a5643390922050c4777c37ff51cbf0ad852da7b72cda43301df219e8266af70f">Copy</button>
+            </div>
+          </article>
+        </div>
+
+        <div class="risk-bar">
+          <span>100% free and open source. Build both apps from source anytime, or verify every checksum in SHA256SUMS.txt.</span>
+          <a class="mono" href="https://github.com/akshat2474/PhoneDeck/releases/tag/v1.0.0" rel="noopener">View release v1.0.0 on GitHub</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal" id="faq" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-label mono">QUESTIONS AND ANSWERS</span>
+          <h2 id="faq-heading">Frequently asked questions</h2>
+          <p>Everything you need to know about local networking, macOS permissions, USB speed, and customizing your own deck profiles.</p>
+        </div>
+
+        <div class="faq-list">
+          <details>
+            <summary>Does PhoneDeck send my screen or files through any cloud server?</summary>
+            <div class="faq-body">No. Every WebSocket message, H.264 video frame, clipboard payload, and binary file chunk travels strictly over local USB loopback (127.0.0.1) or your local WiFi network. Zero external servers are contacted.</div>
+          </details>
+          <details>
+            <summary>Why does macOS ask for Accessibility and Screen Recording permissions?</summary>
+            <div class="faq-body">Accessibility is required by macOS so PhoneDeck can snap windows, press shortcuts, and inject remote clicks or typing. Screen Recording is required by ScreenCaptureKit to stream your display to Android. Both permissions are used strictly while a paired phone is connected.</div>
+          </details>
+          <details>
+            <summary>What if macOS Gatekeeper warns when opening the downloaded DMG?</summary>
+            <div class="faq-body">Because v1.0.0 is an independent open source build without a paid Apple notarization certificate, macOS quarantines downloaded apps. Drag PhoneDeck.app into Applications and run xattr -cr /Applications/PhoneDeck.app once in Terminal, then open the app normally.</div>
+          </details>
+          <details>
+            <summary>Do I need a USB cable, or does WiFi work too?</summary>
+            <div class="faq-body">Both work automatically. PhoneDeck tries USB loopback first for sub millisecond latency and 48 Mbps 120Hz streaming, and falls back to local WiFi via Bonjour discovery whenever your phone is unplugged.</div>
+          </details>
+          <details>
+            <summary>How much CPU and battery does the Mac daemon use when idle?</summary>
+            <div class="faq-body">When no phone is connected, PhoneDeck automatically pauses ScreenCaptureKit and telemetry sampling, keeping idle daemon CPU usage near 0.1%. While connected, rootless Mach and IOKit telemetry runs at roughly 0.4% CPU.</div>
+          </details>
+          <details>
+            <summary>Can I customize the keycaps for my own Mac apps?</summary>
+            <div class="faq-body">Yes. Edit ~/.config/phonedeck/profiles.json with any editor. PhoneDeck watches the file atomically and hot reloads updated profiles straight onto your phone without restarting either app.</div>
+          </details>
+          <details>
+            <summary>How secure is pairing between my phone and Mac?</summary>
+            <div class="faq-body">Initial pairing requires a rotating 6 digit PIN with brute force lockout. Once paired, HMAC SHA256 session tokens are stored inside hardware backed Android Keystore and excluded from cloud backups. You can revoke any device from the Mac Menu Bar in one click.</div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="block reveal">
+      <div class="container">
+        <div class="final-cta">
+          <img src="/assets/icon.png" alt="PhoneDeck icon" width="64" height="64">
+          <h2>Plug in. Take control.</h2>
+          <p>Download PhoneDeck v1.0.0 for macOS Apple Silicon and Android, or inspect the complete Swift 6 and Kotlin source code on GitHub.</p>
+          <a class="btn-primary" href="#download">Download PhoneDeck v1.0.0</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-inner">
+        <span class="mono">PhoneDeck v1.0.0 · Native macOS and Android</span>
+        <ul class="footer-links">
+          <li><a href="https://github.com/akshat2474/PhoneDeck" rel="noopener">GitHub</a></li>
+          <li><a href="https://github.com/akshat2474/PhoneDeck/releases/tag/v1.0.0" rel="noopener">Releases</a></li>
+          <li><a href="/privacy">Privacy</a></li>
+          <li><a href="/terms">Terms</a></li>
+        </ul>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.documentElement.classList.add('js-ready');
+
+    // Mobile full-height menu
+    const menuBtn = document.querySelector('.menu-toggle');
+    const drawer = document.getElementById('mobile-drawer');
+    function setDrawer(open) {
+      menuBtn.setAttribute('aria-expanded', String(open));
+      drawer.dataset.open = String(open);
+      drawer.setAttribute('aria-hidden', String(!open));
+      document.body.style.overflow = open ? 'hidden' : '';
+    }
+    menuBtn.addEventListener('click', () => setDrawer(menuBtn.getAttribute('aria-expanded') !== 'true'));
+    drawer.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => setDrawer(false)));
+
+    // Section scroll reveals (once)
+    const revealEls = document.querySelectorAll('.reveal');
+    if ('IntersectionObserver' in window) {
+      const ro = new IntersectionObserver((entries, obs) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            e.target.classList.add('is-visible');
+            obs.unobserve(e.target);
+          }
+        }
+      }, { threshold: 0.12 });
+      revealEls.forEach((el) => ro.observe(el));
+    } else {
+      revealEls.forEach((el) => el.classList.add('is-visible'));
+    }
+
+    // Active nav link highlight
+    const navLinks = Array.from(document.querySelectorAll('.nav-links a'));
+    const navTargets = navLinks.map((a) => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+    if ('IntersectionObserver' in window) {
+      const no = new IntersectionObserver((entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            navLinks.forEach((l) => l.setAttribute('aria-current', l.getAttribute('href') === '#' + e.target.id ? 'true' : 'false'));
+          }
+        }
+      }, { rootMargin: '-35% 0px -55% 0px' });
+      navTargets.forEach((t) => no.observe(t));
+    }
+
+    // Hero video chapter jumper
+    const video = document.getElementById('hero-video');
+    const chBtns = Array.from(document.querySelectorAll('.chapter-btn'));
+    const chTimes = chBtns.map((b) => parseFloat(b.dataset.seek));
+    chBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        video.currentTime = parseFloat(btn.dataset.seek);
+        video.play().catch(() => {});
+      });
+    });
+    video.addEventListener('timeupdate', () => {
+      const t = video.currentTime;
+      let active = -1;
+      for (let i = 0; i < chTimes.length; i++) {
+        if (t >= chTimes[i] - 0.15) active = i;
+      }
+      chBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === active)));
+    });
+
+    // Mandatory B11 Word-by-Word Scroll Reveal (rAF throttled)
+    const tagEl = document.getElementById('tagline-reveal');
+    const words = tagEl.textContent.trim().split(/\s+/);
+    tagEl.textContent = '';
+    const wordSpans = words.map((w) => {
+      const s = document.createElement('span');
+      s.className = 'tagline-word';
+      s.textContent = w;
+      tagEl.appendChild(s);
+      tagEl.appendChild(document.createTextNode(' '));
+      return s;
+    });
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let rafPending = false;
+    function updateTagline() {
+      rafPending = false;
+      if (reducedMotion.matches) {
+        wordSpans.forEach((s) => s.classList.add('lit'));
+        return;
+      }
+      const rect = tagEl.getBoundingClientRect();
+      const vh = window.innerHeight || 800;
+      const start = vh * 0.85;
+      const end = vh * 0.25;
+      const progress = Math.max(0, Math.min(1, (start - rect.top) / (start - end + rect.height * 0.35)));
+      const litCount = Math.round(progress * wordSpans.length);
+      wordSpans.forEach((s, i) => s.classList.toggle('lit', i < litCount));
+    }
+    function scheduleTagline() {
+      if (!rafPending) {
+        rafPending = true;
+        requestAnimationFrame(updateTagline);
+      }
+    }
+    window.addEventListener('scroll', scheduleTagline, { passive: true });
+    window.addEventListener('resize', scheduleTagline, { passive: true });
+    updateTagline();
+
+    // Copy buttons
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          const prev = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = prev; }, 1600);
+        } catch {
+          btn.textContent = 'Select text';
+        }
+      });
+    });
+
+    // Interactive OLED Console Simulator
+    const state = {
+      vol: 68, bri: 78, micMuted: false, awake: false, night: false,
+      audioIdx: 0, profile: 'system', snap: 'max'
+    };
+    const audioOutputs = ['MacBook Speakers', 'AirPods Pro', 'Studio Display'];
+    const profiles = {
+      system: {
+        bar: 'System Control · MacBook Pro', title: 'System Control · macOS 15',
+        keys: [
+          ['Snap Left', '⌃⌥←', () => setSnap('left', 'Window snapped Left')],
+          ['Snap Right', '⌃⌥→', () => setSnap('right', 'Window snapped Right')],
+          ['Maximize', '⌃⌥↵', () => setSnap('max', 'Window maximized')],
+          ['Screenshot', '⌘⇧3', () => logAction('Saved Desktop screenshot')],
+        ]
+      },
+      brave: {
+        bar: 'Brave Browser · PhoneDeck GitHub', title: 'Brave Browser · github.com/akshat2474/PhoneDeck',
+        keys: [
+          ['New Tab', '⌘T', () => logAction('Brave: opened new tab')],
+          ['Close Tab', '⌘W', () => logAction('Brave: closed active tab')],
+          ['Mute Tab', '⌥⇧M', () => logAction('Brave: toggled tab audio mute')],
+          ['DevTools', '⌥⌘I', () => logAction('Brave: toggled DevTools inspector')],
+        ]
+      },
+      finder: {
+        bar: 'Finder · ~/Downloads/PhoneDeck', title: 'Finder · PhoneDeck (3 items)',
+        keys: [
+          ['Quick Look', 'Space', () => logAction('Finder: previewed PhoneDeck-Icon.png')],
+          ['New Folder', '⇧⌘N', () => logAction('Finder: created folder')],
+          ['Copy Path', '⌥⌘C', () => logAction('Clipboard synced ~/Downloads/PhoneDeck')],
+          ['AirDrop', '⇧⌘R', () => logAction('Finder: opened local share')],
+        ]
+      },
+      xcode: {
+        bar: 'Xcode · PhoneDeckDaemon', title: 'Xcode · ScreenStreamer.swift',
+        keys: [
+          ['Build', '⌘B', () => logAction('Xcode: Swift 6 build succeeded (1.8s)')],
+          ['Run', '⌘R', () => logAction('Xcode: launched PhoneDeck.app')],
+          ['Test', '⌘U', () => logAction('Xcode: 26/26 unit tests passed')],
+          ['Stop', '⌘.', () => logAction('Xcode: stopped active scheme')],
+        ]
+      }
+    };
+
+    const elDim = document.getElementById('sim-dim');
+    const elWarm = document.getElementById('sim-warm');
+    const elWin = document.getElementById('sim-window');
+    const elLog = document.getElementById('sim-log');
+    const elKeycaps = document.getElementById('sim-keycaps');
+
+    function logAction(msg) { elLog.textContent = msg; }
+    function setSnap(mode, msg) { state.snap = mode; elWin.dataset.snap = mode; logAction(msg); }
+
+    function renderSim() {
+      document.getElementById('fader-vol-txt').textContent = state.vol + '%';
+      document.getElementById('fader-vol-fill').style.transform = `scaleY(${state.vol / 100})`;
+      document.getElementById('fader-vol').setAttribute('aria-valuenow', String(state.vol));
+      document.getElementById('sim-vol-readout').textContent = state.vol === 0 ? '0% · Muted' : state.vol + '%';
+      document.getElementById('sim-vol-bar').style.transform = `scaleX(${state.vol / 100})`;
+
+      document.getElementById('fader-bri-txt').textContent = state.bri + '%';
+      document.getElementById('fader-bri-fill').style.transform = `scaleY(${state.bri / 100})`;
+      document.getElementById('fader-bri').setAttribute('aria-valuenow', String(state.bri));
+      document.getElementById('sim-bri-readout').textContent = `${state.bri}% · ${state.night ? 'Night Shift' : 'Standard'}`;
+      document.getElementById('sim-bri-bar').style.transform = `scaleX(${state.bri / 100})`;
+      elDim.style.opacity = String(Math.max(0, (100 - state.bri) / 145));
+      elWarm.style.opacity = state.night ? '0.32' : '0';
+
+      document.getElementById('sim-status-bar').textContent = `VOL ${state.vol}% · BRI ${state.bri}% · USB 0.7ms`;
+      document.getElementById('sim-audio-out').textContent = audioOutputs[state.audioIdx];
+      document.getElementById('sub-audio').textContent = audioOutputs[state.audioIdx].split(' ')[0];
+
+      const micBtn = document.getElementById('btn-mic');
+      micBtn.dataset.state = state.micMuted ? 'danger' : 'idle';
+      document.getElementById('sub-mic').textContent = state.micMuted ? 'Muted' : 'Live';
+      document.getElementById('sim-mic-readout').textContent = state.micMuted ? 'MUTED · 0%' : 'LIVE · 87%';
+
+      const awakeBtn = document.getElementById('btn-awake');
+      awakeBtn.dataset.state = state.awake ? 'active' : 'idle';
+      document.getElementById('sub-awake').textContent = state.awake ? 'Active' : 'Off';
+      document.getElementById('sim-awake-readout').textContent = state.awake ? 'ACTIVE · Caffeinate ON' : 'IDLE · Sleep normal';
+
+      const nightBtn = document.getElementById('btn-night');
+      nightBtn.dataset.state = state.night ? 'active' : 'idle';
+      document.getElementById('sub-night').textContent = state.night ? 'Warm' : 'Off';
+    }
+
+    function renderProfile(name) {
+      state.profile = name;
+      const p = profiles[name];
+      document.getElementById('sim-app-bar').textContent = p.bar;
+      document.getElementById('sim-win-title').textContent = p.title;
+      elKeycaps.textContent = '';
+      p.keys.forEach(([label, kbd, fn]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'keycap';
+        b.innerHTML = `<span>${label}</span><span class="keycap-kbd mono">${kbd}</span>`;
+        b.addEventListener('click', fn);
+        elKeycaps.appendChild(b);
+      });
+      document.querySelectorAll('.rail-btn').forEach((r) => {
+        r.setAttribute('aria-selected', String(r.dataset.profile === name));
+      });
+    }
+
+    function bindFader(id, key, min, label) {
+      const el = document.getElementById(id);
+      const updateFromClientY = (clientY) => {
+        const rect = el.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+        state[key] = Math.round(min + ratio * (100 - min));
+        renderSim();
+        logAction(`${label} set to ${state[key]}%`);
+      };
+      let dragging = false;
+      el.addEventListener('pointerdown', (e) => { dragging = true; el.setPointerCapture(e.pointerId); updateFromClientY(e.clientY); });
+      el.addEventListener('pointermove', (e) => { if (dragging) updateFromClientY(e.clientY); });
+      el.addEventListener('pointerup', () => { dragging = false; });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); state[key] = Math.min(100, state[key] + 5); renderSim(); logAction(`${label} set to ${state[key]}%`); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); state[key] = Math.max(min, state[key] - 5); renderSim(); logAction(`${label} set to ${state[key]}%`); }
+      });
+    }
+    bindFader('fader-vol', 'vol', 0, 'System volume');
+    bindFader('fader-bri', 'bri', 15, 'Display brightness');
+
+    document.getElementById('btn-audio').addEventListener('click', () => {
+      state.audioIdx = (state.audioIdx + 1) % audioOutputs.length;
+      renderSim();
+      logAction(`Audio output switched to ${audioOutputs[state.audioIdx]}`);
+    });
+    document.getElementById('btn-mic').addEventListener('click', () => {
+      state.micMuted = !state.micMuted;
+      renderSim();
+      logAction(state.micMuted ? 'Microphone muted (0% input)' : 'Microphone restored (87% input)');
+    });
+    document.getElementById('btn-awake').addEventListener('click', () => {
+      state.awake = !state.awake;
+      renderSim();
+      logAction(state.awake ? 'Caffeinate assertion active' : 'Caffeinate released');
+    });
+    document.getElementById('btn-night').addEventListener('click', () => {
+      state.night = !state.night;
+      renderSim();
+      logAction(state.night ? 'Night Shift enabled' : 'Night Shift disabled');
+    });
+    document.querySelectorAll('.rail-btn').forEach((r) => {
+      r.addEventListener('click', () => {
+        renderProfile(r.dataset.profile);
+        logAction(`Switched deck profile to ${r.textContent}`);
+      });
+    });
+
+    renderProfile('system');
+    renderSim();
+  </script>
+</body>
+</html>

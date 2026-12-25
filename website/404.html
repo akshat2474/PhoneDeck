@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page not found | PhoneDeck</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #181818;
+      --surface-raised: #1F1F1F;
+      --border: #272727;
+      --ink: #F4F4F6;
+      --ink-muted: #9C9CA6;
+      --red: #D71921;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: 'Geist', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 48px 32px;
+      text-align: center;
+    }
+    .code {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'Geist Mono', monospace;
+      font-size: 12px;
+      line-height: 16px;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      background-color: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      padding: 4px 12px;
+      margin-bottom: 24px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      background-color: var(--red);
+    }
+    h1 {
+      font-size: 36px;
+      line-height: 40px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+      margin-bottom: 12px;
+    }
+    p {
+      font-size: 16px;
+      line-height: 24px;
+      color: var(--ink-muted);
+      text-wrap: pretty;
+      margin-bottom: 32px;
+    }
+    a.btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background-color: var(--ink);
+      color: #000000;
+      font-size: 16px;
+      line-height: 24px;
+      font-weight: 600;
+      text-decoration: none;
+      padding: 8px 16px;
+      border-radius: 12px;
+      transition: transform 300ms var(--ease), opacity 300ms var(--ease);
+    }
+    a.btn:hover { opacity: 0.9; }
+    a.btn:active { transform: scale(0.98); }
+    a.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="code"><span class="dot" aria-hidden="true"></span>SIGNAL 404</div>
+    <h1>Route disconnected</h1>
+    <p>The page you requested does not exist on PhoneDeck. Return to the console overview to download the macOS and Android apps.</p>
+    <a class="btn" href="/">Back to PhoneDeck</a>
+  </main>
+</body>
+</html>

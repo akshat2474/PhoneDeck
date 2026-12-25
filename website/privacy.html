@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy | PhoneDeck</title>
+  <meta name="description" content="PhoneDeck runs strictly over local USB loopback and local WiFi with zero cloud telemetry or external servers.">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg:#000000; --surface:#181818; --border:#272727; --ink:#F4F4F6; --muted:#9C9CA6; --ease:cubic-bezier(0.22,1,0.36,1); }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--ink); font-family:'Geist',system-ui,sans-serif; padding:48px 24px 80px; -webkit-font-smoothing:antialiased; }
+    main { max-width:680px; margin:0 auto; }
+    a.back { display:inline-flex; align-items:center; gap:8px; color:var(--muted); text-decoration:none; font-size:14px; line-height:20px; margin-bottom:32px; transition:color 300ms var(--ease); }
+    a.back:hover { color:var(--ink); }
+    a.back:focus-visible { outline:2px solid var(--ink); outline-offset:4px; border-radius:4px; }
+    .kicker { font-family:'Geist Mono',monospace; font-size:12px; line-height:16px; color:var(--muted); letter-spacing:0.08em; margin-bottom:12px; }
+    h1 { font-size:48px; line-height:1; font-weight:600; letter-spacing:-0.03em; margin-bottom:24px; }
+    section { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; margin-bottom:16px; }
+    h2 { font-size:20px; line-height:28px; font-weight:600; margin-bottom:8px; }
+    p { font-size:16px; line-height:24px; color:var(--muted); text-wrap:pretty; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="/">Return to PhoneDeck</a>
+    <p class="kicker">PRIVACY POLICY</p>
+    <h1>Local by architecture</h1>
+    <section>
+      <h2>Zero cloud servers</h2>
+      <p>PhoneDeck communicates directly between your Mac and your Android device over USB loopback or your local WiFi network. Screen video frames, clipboard text, file transfers, and telemetry never leave your local network.</p>
+    </section>
+    <section>
+      <h2>Authentication and device keys</h2>
+      <p>Pairing tokens are generated locally with a 6 digit PIN, stored on Android inside hardware backed Android Keystore, and excluded from cloud backups. You can revoke any paired device from the macOS Menu Bar in one click.</p>
+    </section>
+    <section>
+      <h2>No analytics or tracking</h2>
+      <p>Neither the macOS daemon, the Android application, nor this documentation site collects personal analytics, crash telemetry, advertising identifiers, or tracking cookies.</p>
+    </section>
+    <section>
+      <h2>Permissions used locally</h2>
+      <p>macOS Accessibility and Screen Recording permissions are used exclusively to inject remote inputs, snap windows, and stream displays directly to your paired Android device. File browsing is scoped to your macOS Home directory.</p>
+    </section>
+  </main>
+</body>
+</html>

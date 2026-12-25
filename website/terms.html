@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terms | PhoneDeck</title>
+  <meta name="description" content="Open source usage terms and distribution information for PhoneDeck.">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg:#000000; --surface:#181818; --border:#272727; --ink:#F4F4F6; --muted:#9C9CA6; --ease:cubic-bezier(0.22,1,0.36,1); }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--ink); font-family:'Geist',system-ui,sans-serif; padding:48px 24px 80px; -webkit-font-smoothing:antialiased; }
+    main { max-width:680px; margin:0 auto; }
+    a.back { display:inline-flex; align-items:center; gap:8px; color:var(--muted); text-decoration:none; font-size:14px; line-height:20px; margin-bottom:32px; transition:color 300ms var(--ease); }
+    a.back:hover { color:var(--ink); }
+    a.back:focus-visible { outline:2px solid var(--ink); outline-offset:4px; border-radius:4px; }
+    .kicker { font-family:'Geist Mono',monospace; font-size:12px; line-height:16px; color:var(--muted); letter-spacing:0.08em; margin-bottom:12px; }
+    h1 { font-size:48px; line-height:1; font-weight:600; letter-spacing:-0.03em; margin-bottom:24px; }
+    section { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:24px; margin-bottom:16px; }
+    h2 { font-size:20px; line-height:28px; font-weight:600; margin-bottom:8px; }
+    p { font-size:16px; line-height:24px; color:var(--muted); text-wrap:pretty; }
+    a.inline { color:var(--ink); text-underline-offset:4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="/">Return to PhoneDeck</a>
+    <p class="kicker">TERMS OF USE</p>
+    <h1>Open source software</h1>
+    <section>
+      <h2>Free personal and developer use</h2>
+      <p>PhoneDeck is distributed free of charge as open source software on <a class="inline" href="https://github.com/akshat2474/PhoneDeck" rel="noopener">GitHub</a>. You may inspect, build, modify, and run the macOS daemon and Android app on devices you own or administer.</p>
+    </section>
+    <section>
+      <h2>Provided as is</h2>
+      <p>Prebuilt macOS disk images and Android APK binaries are published with SHA256 checksums for convenience and provided without warranty of any kind. Always verify checksums before installing binaries.</p>
+    </section>
+    <section>
+      <h2>Responsible local control</h2>
+      <p>Only pair PhoneDeck with Macs you have explicit permission to control. Do not expose the daemon port beyond trusted local networks.</p>
+    </section>
+  </main>
+</body>
+</html>
