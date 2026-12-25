@@ -154,19 +154,16 @@ MONOCHROME_XML = """<?xml version="1.0" encoding="utf-8"?>
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean monochrome deck silhouette for Android 13+ Material You themed icons -->
+    <!-- Dual Plane silhouette for Android 13+ Material You themed icons -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.2"
+        android:pathData="M31,36h32c3.3,0 6,2.7 6,6v16c0,3.3 -2.7,6 -6,6H31c-3.3,0 -6,-2.7 -6,-6V42c0,-3.3 2.7,-6 6,-6z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M31,32h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H31c-2.2,0 -4,-1.8 -4,-4V36c0,-2.2 1.8,-4 4,-4z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M59,32h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H59c-2.2,0 -4,-1.8 -4,-4V36c0,-2.2 1.8,-4 4,-4z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M31,58h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H31c-2.2,0 -4,-1.8 -4,-4V62c0,-2.2 1.8,-4 4,-4z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M59,58h18c2.2,0 4,1.8 4,4v14c0,2.2 -1.8,4 -4,4H59c-2.2,0 -4,-1.8 -4,-4V62c0,-2.2 1.8,-4 4,-4z" />
+        android:fillType="evenOdd"
+        android:pathData="M62,43h14c3.3,0 6,2.7 6,6v22c0,3.3 -2.7,6 -6,6H62c-3.3,0 -6,-2.7 -6,-6V49c0,-3.3 2.7,-6 6,-6z M69,67.5a2.3,2.3 0 1,0 0,4.6a2.3,2.3 0 1,0 0,-4.6z" />
 </vector>
 """
 
@@ -205,22 +202,22 @@ def main() -> None:
         iconset = os.path.join(tmp, "AppIcon.iconset")
         os.makedirs(iconset)
         for base in (16, 32, 128, 256, 512):
-            render(renderer, MASTER, os.path.join(iconset, f"icon_{base}x{base}.png"), base, "mac", 1.16)
-            render(renderer, MASTER, os.path.join(iconset, f"icon_{base}x{base}@2x.png"), base * 2, "mac", 1.16)
+            render(renderer, MASTER, os.path.join(iconset, f"icon_{base}x{base}.png"), base, "mac", 1.06)
+            render(renderer, MASTER, os.path.join(iconset, f"icon_{base}x{base}@2x.png"), base * 2, "mac", 1.06)
         subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(OUT, "AppIcon.icns")], check=True)
-        render(renderer, MASTER, os.path.join(OUT, "icon-mac-1024.png"), 1024, "mac", 1.16)
+        render(renderer, MASTER, os.path.join(OUT, "icon-mac-1024.png"), 1024, "mac", 1.06)
 
-        # 2. Android adaptive foreground PNG (replaces old crude vector foreground)
+        # 2. Android adaptive foreground PNG (full-bleed 108dp canvas; Dual Plane artwork sits inside 63% safe zone)
         old_vec_fg = os.path.join(RES, "drawable/ic_launcher_foreground.xml")
         if os.path.exists(old_vec_fg):
             os.remove(old_vec_fg)
-        render(renderer, MASTER, os.path.join(RES, "drawable-nodpi/ic_launcher_foreground.png"), 512, "android_fg", 0.72)
+        render(renderer, MASTER, os.path.join(RES, "drawable-nodpi/ic_launcher_foreground.png"), 512, "android_fg", 1.00)
 
         with open(os.path.join(RES, "drawable/ic_launcher_background.xml"), "w") as f:
             f.write(
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n'
-                '    <solid android:color="#000000" />\n'
+                '    <solid android:color="#050507" />\n'
                 '</shape>\n'
             )
         with open(os.path.join(RES, "drawable/ic_launcher_monochrome.xml"), "w") as f:
@@ -235,7 +232,7 @@ def main() -> None:
             d = os.path.join(RES, f"mipmap-{dens}")
             for name, mode, zoom in (
                 ("ic_launcher", "android_sq", 1.04),
-                ("ic_launcher_round", "android_round", 0.94),
+                ("ic_launcher_round", "android_round", 1.00),
             ):
                 webp = os.path.join(d, f"{name}.webp")
                 if os.path.exists(webp):
