@@ -273,7 +273,7 @@ private fun WallpaperHostPosterCard(
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color.Black.copy(alpha = 0.58f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(20.dp))
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -312,7 +312,7 @@ private fun WallpaperHostPosterCard(
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.54f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.09f), CircleShape)
                         .clickable(onClick = onRemove),
                     contentAlignment = Alignment.Center
                 ) {

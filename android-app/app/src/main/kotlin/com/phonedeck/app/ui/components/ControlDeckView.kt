@@ -322,7 +322,7 @@ private fun LiveMediaHeroCard(
             .background(if (hasArt) DeckColors.SurfaceRecessed else DeckColors.SurfaceInverted)
             .border(
                 width = 1.dp,
-                color = if (hasArt) DeckColors.HairlineStrong else Color.Transparent,
+                color = if (hasArt) DeckColors.Hairline else Color.Transparent,
                 shape = shape
             )
     ) {
@@ -374,7 +374,7 @@ private fun LiveMediaHeroCard(
                                 height = if (isLandscapeThumb) 54.dp else 58.dp
                             )
                             .clip(thumbShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), thumbShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), thumbShape)
                     )
                 }
 
@@ -430,7 +430,7 @@ private fun LiveMediaHeroCard(
                         .clip(RoundedCornerShape(20.dp))
                         .background(pillBg)
                         .then(
-                            if (hasArt) Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                            if (hasArt) Modifier.border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(20.dp))
                             else Modifier
                         )
                         .clickable(onClick = onOpenSwitcher)
@@ -798,7 +798,7 @@ private fun MediaSourceThumbnail(
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Box(

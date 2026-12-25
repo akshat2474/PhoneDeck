@@ -20,17 +20,17 @@ import com.phonedeck.app.R
  */
 object DeckColors {
     val Canvas = Color(0xFF000000)          // true OLED pitch black
-    val SurfaceRecessed = Color(0xFF08080A) // recessed hardware well
-    val Surface = Color(0xFF101013)         // matte dark module body
-    val SurfaceRaised = Color(0xFF19191E)   // elevated / hovered state
-    val SurfacePressed = Color(0xFF0A0A0C)  // depressed socket
+    val SurfaceRecessed = Color(0xFF09090B) // recessed hardware well
+    val Surface = Color(0xFF111115)         // matte dark module body
+    val SurfaceRaised = Color(0xFF18181D)   // elevated / hovered state
+    val SurfacePressed = Color(0xFF0A0A0D)  // depressed socket
     val SurfaceInverted = Color(0xFFF4F4F6) // stark white hardware inversion
 
-    val Hairline = Color(0xFF232329)        // honest exposed structural grid
-    val HairlineStrong = Color(0xFF3F3F48)  // active module framing
-    val MachinedEdge = Color(0x18FFFFFF)    // subtle 1px top bezel edge
-    val DotDim = Color(0xFF1D1D22)          // unlit dot-matrix LED cell
-    val DotMid = Color(0xFF33333B)          // mid dot-matrix structural cell
+    val Hairline = Color(0xFF1A1A20)        // whisper-quiet graphite seam on OLED black
+    val HairlineStrong = Color(0xFF282830)  // subtle elevated sheet / active focus edge
+    val MachinedEdge = Color(0x0DFFFFFF)    // subtle 1px top bezel edge
+    val DotDim = Color(0xFF15151A)          // quiet dot-matrix backdrop cell
+    val DotMid = Color(0xFF282830)          // mid dot-matrix structural cell
 
     val InkPrimary = Color(0xFFF4F4F6)      // crisp neutral cold white
     val InkSecondary = Color(0xFF9C9CA6)    // instrument technical grey

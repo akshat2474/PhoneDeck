@@ -514,7 +514,7 @@ private fun BentoMoreFolderTile(
         modifier = modifier
             .clip(shape)
             .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.SpaceBetween
@@ -614,7 +614,7 @@ internal fun BentoDualClipboardCard(
                     .background(if (activeTransferCount > 0) DeckColors.SurfaceInverted else DeckColors.SurfaceRecessed)
                     .border(
                         1.dp,
-                        if (activeTransferCount > 0) DeckColors.SurfaceInverted else DeckColors.HairlineStrong,
+                        if (activeTransferCount > 0) DeckColors.SurfaceInverted else DeckColors.Hairline,
                         filesPillShape
                     )
                     .clickable(onClick = onOpenFiles)
@@ -783,7 +783,7 @@ private fun ClipboardSmallIconButton(
             .background(if (highlighted) DeckColors.SurfaceInverted else DeckColors.SurfaceRecessed)
             .border(
                 1.dp,
-                if (highlighted) DeckColors.SurfaceInverted else DeckColors.HairlineStrong,
+                if (highlighted) DeckColors.SurfaceInverted else DeckColors.Hairline,
                 shape
             )
             .clickable(onClick = onClick),
@@ -820,7 +820,7 @@ internal fun RemoteScreenLaunchCard(
             .height(64.dp)
             .clip(shape)
             .background(DeckColors.Surface)
-            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .border(1.dp, DeckColors.Hairline, shape)
             .clickable(onClick = onOpenScreen)
             .padding(horizontal = 15.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

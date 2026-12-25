@@ -127,7 +127,7 @@ fun DeckProfileRail(
                 .size(width = 36.dp, height = 38.dp)
                 .clip(addShape)
                 .background(DeckColors.Surface)
-                .border(1.dp, DeckColors.HairlineStrong, addShape)
+                .border(1.dp, DeckColors.Hairline, addShape)
                 .clickable(onClick = onOpenAllApps),
             contentAlignment = Alignment.Center
         ) {
