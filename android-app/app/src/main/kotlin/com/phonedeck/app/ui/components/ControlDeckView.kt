@@ -37,11 +37,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
-import androidx.compose.material.icons.rounded.Dangerous
+import androidx.compose.material.icons.rounded.DesktopMac
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -50,11 +53,9 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,6 +90,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.phonedeck.app.data.protocol.AudioOutputDevice
 import com.phonedeck.app.data.protocol.MediaSourceItem
 import com.phonedeck.app.data.protocol.SystemControlStatePayload
 import com.phonedeck.app.ui.theme.DeckColors
@@ -114,6 +116,7 @@ fun MacControlDeckView(
     modifier: Modifier = Modifier
 ) {
     var showMediaSwitcher by remember { mutableStateOf(false) }
+    var showAudioSwitcher by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -133,17 +136,23 @@ fun MacControlDeckView(
             }
         )
 
-        // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Brightness)
+        // 2. Full-Width Tactile Scrub-Fill Faders (Volume + Speaker Mute, Brightness + Night Shift)
         FadersStack(
             controlState = controlState,
             onSystemControl = onSystemControl
         )
 
-        // 3. Airy 2x3 Horizontal Elgato Tools Keycaps (spacious, zero cramping)
+        // 3. Real Daily Mac Stream Deck 2x3 Hardware Keycaps (Audio Out, Mic Mute, Keep Awake, Desktop, Screenshot, Lock)
         ToolsKeycapMatrix(
-            onOpenSpotlight = onOpenSpotlight,
-            onOpenTerminal = onOpenTerminal,
-            onStartVoiceType = onStartVoiceType,
+            controlState = controlState,
+            onOpenAudioSwitcher = {
+                if (controlState.audioOutputs.size <= 1) {
+                    onSystemControl("cycle_audio_output", null, null)
+                } else {
+                    showAudioSwitcher = true
+                }
+            },
+            onSystemControl = onSystemControl,
             onGlobalAction = onGlobalAction
         )
 
@@ -169,6 +178,17 @@ fun MacControlDeckView(
                 onSystemControl("switch_media_source", null, source.id)
             },
             onDismiss = { showMediaSwitcher = false }
+        )
+    }
+
+    if (showAudioSwitcher) {
+        AudioOutputSwitcherDialog(
+            outputs = controlState.audioOutputs,
+            onSelectOutput = { device ->
+                showAudioSwitcher = false
+                onSystemControl("set_audio_output", null, device.id)
+            },
+            onDismiss = { showAudioSwitcher = false }
         )
     }
 }
@@ -544,9 +564,10 @@ private fun FadersStack(
             value = controlState.volume.toFloat(),
             fillColor = if (controlState.muted) Color(0xFF2B2B33) else DeckColors.SignalRed,
             icon = if (controlState.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-            toggleLabel = if (controlState.muted) "OFF" else "MUTE",
             toggleActive = controlState.muted,
-            toggleIcon = null,
+            toggleActiveColor = DeckColors.SignalRed,
+            toggleIcon = if (controlState.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            toggleDescription = if (controlState.muted) "Unmute speakers" else "Mute speakers",
             onValueChange = { v -> onSystemControl("set_volume", v.toDouble(), null) },
             onToggle = { onSystemControl("toggle_mute", null, null) }
         )
@@ -555,11 +576,12 @@ private fun FadersStack(
             value = controlState.brightness.toFloat(),
             fillColor = DeckColors.InkPrimary,
             icon = Icons.Rounded.BrightnessHigh,
-            toggleLabel = null,
-            toggleActive = controlState.micMuted,
-            toggleIcon = if (controlState.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+            toggleActive = controlState.nightShiftEnabled,
+            toggleActiveColor = DeckColors.SemanticCaution,
+            toggleIcon = Icons.Rounded.Bedtime,
+            toggleDescription = if (controlState.nightShiftEnabled) "Disable Night Shift" else "Enable Night Shift",
             onValueChange = { b -> onSystemControl("set_brightness", b.toDouble().coerceAtLeast(0.05), null) },
-            onToggle = { onSystemControl("toggle_mic_mute", null, null) }
+            onToggle = { onSystemControl("toggle_night_shift", null, null) }
         )
     }
 }
@@ -570,9 +592,10 @@ private fun TactileScrubFaderRow(
     value: Float,
     fillColor: Color,
     icon: ImageVector,
-    toggleLabel: String?,
     toggleActive: Boolean,
-    toggleIcon: ImageVector?,
+    toggleActiveColor: Color,
+    toggleIcon: ImageVector,
+    toggleDescription: String,
     onValueChange: (Float) -> Unit,
     onToggle: () -> Unit
 ) {
@@ -665,102 +688,113 @@ private fun TactileScrubFaderRow(
             }
         }
 
+        val toggleTint = if (toggleActive && toggleActiveColor == DeckColors.SemanticCaution) {
+            DeckColors.Canvas
+        } else {
+            DeckColors.InkPrimary
+        }
         Box(
             modifier = Modifier
-                .width(56.dp)
+                .width(52.dp)
                 .fillMaxHeight()
                 .clip(shape)
-                .background(if (toggleActive) DeckColors.SignalRed else DeckColors.SurfaceRecessed)
+                .background(if (toggleActive) toggleActiveColor else DeckColors.SurfaceRecessed)
                 .border(
                     1.dp,
-                    if (toggleActive) DeckColors.SignalRed else DeckColors.HairlineStrong,
+                    if (toggleActive) toggleActiveColor else DeckColors.HairlineStrong,
                     shape
                 )
                 .clickable(onClick = onToggle),
             contentAlignment = Alignment.Center
         ) {
-            if (toggleIcon != null) {
-                Icon(
-                    imageVector = toggleIcon,
-                    contentDescription = "Toggle Mic",
-                    tint = DeckColors.InkPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            } else {
-                Text(
-                    text = toggleLabel.orEmpty(),
-                    color = DeckColors.InkPrimary,
-                    style = TextStyle(
-                        fontFamily = DeckFonts.Mono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp
-                    )
-                )
-            }
+            Icon(
+                imageVector = toggleIcon,
+                contentDescription = toggleDescription,
+                tint = toggleTint,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 /**
- * Airy 2x3 horizontal Elgato tool keycaps — generous width & spacing so nothing ever feels cramped.
+ * Real daily Mac Stream Deck+ keycaps:
+ * Audio Output Switcher, Global Mic Mute, Keep Awake (Caffeine), Show Desktop, Screenshot, Lock Mac.
  */
 @Composable
 private fun ToolsKeycapMatrix(
-    onOpenSpotlight: () -> Unit,
-    onOpenTerminal: () -> Unit,
-    onStartVoiceType: () -> Unit,
+    controlState: SystemControlStatePayload,
+    onOpenAudioSwitcher: () -> Unit,
+    onSystemControl: (String, Double?, String?) -> Unit,
     onGlobalAction: (String) -> Unit
 ) {
+    val activeAudioLabel = controlState.audioOutputName
+        .replace("MacBook Pro ", "")
+        .ifBlank { "SWITCH" }
+        .uppercase()
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
-                icon = Icons.Rounded.Search,
-                label = "Spotlight",
-                sublabel = "⌘ SPACE",
+                icon = Icons.Rounded.Headphones,
+                label = "Audio Out",
+                sublabel = activeAudioLabel,
+                activeState = false,
+                activeColor = DeckColors.SurfaceInverted,
                 danger = false,
-                onClick = onOpenSpotlight,
+                onClick = onOpenAudioSwitcher,
                 modifier = Modifier.weight(1f)
             )
             DeckToolKeycap(
-                icon = Icons.Rounded.Terminal,
-                label = "Terminal",
-                sublabel = "RUN CMD",
+                icon = if (controlState.micMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                label = if (controlState.micMuted) "Mic Muted" else "Mic Live",
+                sublabel = if (controlState.micMuted) "TAP UNMUTE" else "CALL MUTE",
+                activeState = controlState.micMuted,
+                activeColor = DeckColors.SignalRed,
                 danger = false,
-                onClick = onOpenTerminal,
+                onClick = { onSystemControl("toggle_mic_mute", null, null) },
                 modifier = Modifier.weight(1f)
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
-                icon = Icons.Rounded.Mic,
-                label = "Voice Type",
-                sublabel = "DICTATE",
+                icon = Icons.Rounded.Coffee,
+                label = "Keep Awake",
+                sublabel = if (controlState.keepAwakeEnabled) "CAFFEINE ON" else "SLEEP OK",
+                activeState = controlState.keepAwakeEnabled,
+                activeColor = DeckColors.SurfaceInverted,
                 danger = false,
-                onClick = onStartVoiceType,
+                onClick = { onSystemControl("toggle_keep_awake", null, null) },
                 modifier = Modifier.weight(1f)
             )
+            DeckToolKeycap(
+                icon = Icons.Rounded.DesktopMac,
+                label = "Desktop",
+                sublabel = "SHOW / HIDE",
+                activeState = false,
+                activeColor = DeckColors.SurfaceInverted,
+                danger = false,
+                onClick = { onSystemControl("show_desktop", null, null) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DeckToolKeycap(
                 icon = Icons.Rounded.CameraAlt,
                 label = "Screenshot",
                 sublabel = "CLIP+DESK",
+                activeState = false,
+                activeColor = DeckColors.SurfaceInverted,
                 danger = false,
                 onClick = { onGlobalAction("sys.screenshot") },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DeckToolKeycap(
-                icon = Icons.Rounded.Dangerous,
-                label = "Kill Port",
-                sublabel = "DEV NET",
-                danger = true,
-                onClick = { onGlobalAction("dev.kill_port") },
                 modifier = Modifier.weight(1f)
             )
             DeckToolKeycap(
                 icon = Icons.Rounded.Lock,
                 label = "Lock Mac",
                 sublabel = "SLEEP",
+                activeState = false,
+                activeColor = DeckColors.SignalRed,
                 danger = true,
                 onClick = { onGlobalAction("sys.lock") },
                 modifier = Modifier.weight(1f)
@@ -774,27 +808,47 @@ private fun DeckToolKeycap(
     icon: ImageVector,
     label: String,
     sublabel: String,
+    activeState: Boolean,
+    activeColor: Color,
     danger: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(14.dp)
+    val invertedLight = activeState && activeColor == DeckColors.SurfaceInverted
+    val bgBrush = when {
+        activeState -> Brush.verticalGradient(listOf(activeColor, activeColor))
+        else -> Brush.verticalGradient(listOf(Color(0xFF17171C), Color(0xFF0E0E12)))
+    }
+    val borderBrush = when {
+        activeState -> Brush.verticalGradient(listOf(activeColor, activeColor))
+        else -> Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0EFFFFFF)))
+    }
+    val primaryInk = if (invertedLight) DeckColors.Canvas else DeckColors.InkPrimary
+    val subInk = when {
+        invertedLight -> DeckColors.Canvas.copy(alpha = 0.62f)
+        activeState -> DeckColors.InkPrimary.copy(alpha = 0.80f)
+        else -> DeckColors.InkMuted
+    }
+    val iconWellBg = when {
+        invertedLight -> DeckColors.Canvas.copy(alpha = 0.10f)
+        activeState -> Color.Black.copy(alpha = 0.20f)
+        danger -> DeckColors.SignalRed.copy(alpha = 0.14f)
+        else -> Color.White.copy(alpha = 0.06f)
+    }
+    val iconTint = when {
+        invertedLight -> DeckColors.Canvas
+        activeState -> DeckColors.InkPrimary
+        danger -> DeckColors.SignalRed
+        else -> DeckColors.InkPrimary
+    }
+
     Row(
         modifier = modifier
             .height(66.dp)
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF17171C), Color(0xFF0E0E12))
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0x28FFFFFF), Color(0x0EFFFFFF))
-                ),
-                shape = shape
-            )
+            .background(bgBrush)
+            .border(width = 1.dp, brush = borderBrush, shape = shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -804,16 +858,13 @@ private fun DeckToolKeycap(
             modifier = Modifier
                 .size(38.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(
-                    if (danger) DeckColors.SignalRed.copy(alpha = 0.14f)
-                    else Color.White.copy(alpha = 0.06f)
-                ),
+                .background(iconWellBg),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (danger) DeckColors.SignalRed else DeckColors.InkPrimary,
+                tint = iconTint,
                 modifier = Modifier.size(19.dp)
             )
         }
@@ -824,7 +875,7 @@ private fun DeckToolKeycap(
         ) {
             Text(
                 text = label,
-                color = DeckColors.InkPrimary,
+                color = primaryInk,
                 fontFamily = DeckFonts.Interface,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
@@ -834,14 +885,128 @@ private fun DeckToolKeycap(
             )
             Text(
                 text = sublabel,
-                color = DeckColors.InkMuted,
+                color = subInk,
                 style = TextStyle(
                     fontFamily = DeckFonts.Mono,
                     fontSize = 9.5.sp,
-                    letterSpacing = 0.5.sp
+                    letterSpacing = 0.4.sp
                 ),
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun AudioOutputSwitcherDialog(
+    outputs: List<AudioOutputDevice>,
+    onSelectOutput: (AudioOutputDevice) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        val shape = RoundedCornerShape(18.dp)
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .fillMaxWidth(0.90f)
+                .clip(shape)
+                .background(DeckColors.SurfaceRecessed)
+                .border(1.dp, DeckColors.HairlineStrong, shape)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Audio Output",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = "Switch Mac speakers & headphones",
+                    color = DeckColors.InkMuted,
+                    fontFamily = DeckFonts.Interface,
+                    fontSize = 11.5.sp
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                outputs.forEach { dev ->
+                    val itemShape = RoundedCornerShape(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(itemShape)
+                            .background(if (dev.isDefault) DeckColors.SurfaceRaised else DeckColors.Surface)
+                            .border(
+                                1.dp,
+                                if (dev.isDefault) DeckColors.SignalRed else DeckColors.Hairline,
+                                itemShape
+                            )
+                            .clickable { onSelectOutput(dev) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = if (dev.isDefault) DeckColors.SignalRed else DeckColors.InkPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = dev.name,
+                                color = DeckColors.InkPrimary,
+                                fontFamily = DeckFonts.Interface,
+                                fontWeight = if (dev.isDefault) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (dev.isDefault) {
+                            Text(
+                                text = "ACTIVE",
+                                color = DeckColors.SignalRed,
+                                style = TextStyle(
+                                    fontFamily = DeckFonts.Mono,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 9.5.sp
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(DeckColors.Surface)
+                    .border(1.dp, DeckColors.HairlineStrong, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Close",
+                    color = DeckColors.InkSecondary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp
+                )
+            }
         }
     }
 }

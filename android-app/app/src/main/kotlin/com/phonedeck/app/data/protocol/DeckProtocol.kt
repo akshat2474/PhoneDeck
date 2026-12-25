@@ -307,6 +307,13 @@ data class MediaSourceItem(
 )
 
 @Serializable
+data class AudioOutputDevice(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean = false
+)
+
+@Serializable
 data class SystemControlStatePayload(
     val volume: Double = 0.5,
     val muted: Boolean = false,
@@ -318,7 +325,11 @@ data class SystemControlStatePayload(
     val mediaArtist: String = "",
     val mediaSource: String = "",
     val mediaPlaying: Boolean = false,
-    val mediaSources: List<MediaSourceItem> = emptyList()
+    val mediaSources: List<MediaSourceItem> = emptyList(),
+    val nightShiftEnabled: Boolean = false,
+    val keepAwakeEnabled: Boolean = false,
+    val audioOutputName: String = "",
+    val audioOutputs: List<AudioOutputDevice> = emptyList()
 )
 
 @Serializable

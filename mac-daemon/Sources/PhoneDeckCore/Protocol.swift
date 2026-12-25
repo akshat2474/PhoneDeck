@@ -716,6 +716,18 @@ public struct MediaSourceItem: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+public struct AudioOutputDevice: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let isDefault: Bool
+
+    public init(id: String, name: String, isDefault: Bool) {
+        self.id = id
+        self.name = name
+        self.isDefault = isDefault
+    }
+}
+
 public struct SystemControlStatePayload: Codable, Sendable, Equatable {
     public let volume: Double
     public let muted: Bool
@@ -728,6 +740,10 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
     public let mediaSource: String
     public let mediaPlaying: Bool
     public let mediaSources: [MediaSourceItem]
+    public let nightShiftEnabled: Bool
+    public let keepAwakeEnabled: Bool
+    public let audioOutputName: String
+    public let audioOutputs: [AudioOutputDevice]
 
     public init(
         volume: Double,
@@ -740,7 +756,11 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         mediaArtist: String = "",
         mediaSource: String = "",
         mediaPlaying: Bool = false,
-        mediaSources: [MediaSourceItem] = []
+        mediaSources: [MediaSourceItem] = [],
+        nightShiftEnabled: Bool = false,
+        keepAwakeEnabled: Bool = false,
+        audioOutputName: String = "",
+        audioOutputs: [AudioOutputDevice] = []
     ) {
         self.volume = volume
         self.muted = muted
@@ -753,6 +773,10 @@ public struct SystemControlStatePayload: Codable, Sendable, Equatable {
         self.mediaSource = mediaSource
         self.mediaPlaying = mediaPlaying
         self.mediaSources = mediaSources
+        self.nightShiftEnabled = nightShiftEnabled
+        self.keepAwakeEnabled = keepAwakeEnabled
+        self.audioOutputName = audioOutputName
+        self.audioOutputs = audioOutputs
     }
 }
 
