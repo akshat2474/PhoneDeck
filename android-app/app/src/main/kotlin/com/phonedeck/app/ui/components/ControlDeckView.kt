@@ -122,6 +122,7 @@ fun MacControlDeckView(
     onOpenTerminal: () -> Unit,
     onStartVoiceType: () -> Unit,
     onGlobalAction: (actionId: String) -> Unit,
+    onOpenScreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showMediaSwitcher by remember { mutableStateOf(false) }
@@ -200,6 +201,9 @@ fun MacControlDeckView(
                 showClipboardSheet = true
             }
         )
+
+        // 4. Flagship full-width Remote Screen launch bar (fills space cleanly above bottom rail)
+        RemoteScreenLaunchCard(onOpenScreen = onOpenScreen)
     }
 
     if (showMediaSwitcher) {

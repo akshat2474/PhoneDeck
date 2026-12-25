@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -775,6 +776,104 @@ private fun ClipboardSmallIconButton(
             },
             modifier = Modifier.size(16.dp)
         )
+    }
+}
+
+/**
+ * Prominent full-width Remote Screen launch card seated in the ergonomic thumb zone
+ * directly above the bottom Profile Rail — fills vertical space cleanly and makes
+ * the 120Hz interactive Mac Screen impossible to miss.
+ */
+@Composable
+internal fun RemoteScreenLaunchCard(
+    onOpenScreen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val ctaShape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(shape)
+            .background(DeckColors.Surface)
+            .border(1.dp, DeckColors.HairlineStrong, shape)
+            .clickable(onClick = onOpenScreen)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DesktopMac,
+                contentDescription = null,
+                tint = DeckColors.InkPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Remote Screen",
+                    color = DeckColors.InkPrimary,
+                    fontFamily = DeckFonts.Interface,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    letterSpacing = (-0.2).sp,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(DeckColors.SignalRed)
+                    )
+                    Text(
+                        text = "120HZ · TOUCH & KEYBOARD",
+                        color = DeckColors.InkSecondary,
+                        style = TextStyle(
+                            fontFamily = DeckFonts.Mono,
+                            fontSize = 9.5.sp,
+                            letterSpacing = 0.4.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Row(
+            modifier = Modifier
+                .height(34.dp)
+                .clip(ctaShape)
+                .background(DeckColors.SurfaceInverted)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "Open",
+                color = DeckColors.Canvas,
+                fontFamily = DeckFonts.Interface,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp
+            )
+            Icon(
+                imageVector = Icons.Rounded.NorthEast,
+                contentDescription = "Open remote Mac screen",
+                tint = DeckColors.Canvas,
+                modifier = Modifier.size(14.dp)
+            )
+        }
     }
 }
 
