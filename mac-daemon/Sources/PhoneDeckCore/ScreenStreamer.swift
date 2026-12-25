@@ -356,8 +356,10 @@ private final class H264VideoEncoder: @unchecked Sendable {
         )
         guard status == noErr, let created = sessionOpt else { return nil }
 
-        let bitrate = fps >= 90 ? 16_000_000 : (fps >= 50 ? 12_000_000 : 6_000_000)
-        let peakBytesPerSec = Int(Double(bitrate) * 1.5 / 8.0)
+        // USB/LAN has ample headroom; a starved rate controller drops frames on scrolling text (the
+        // exact content a remote screen shows most), so give the encoder generous budget at every tier.
+        let bitrate = fps >= 90 ? 48_000_000 : (fps >= 50 ? 36_000_000 : 12_000_000)
+        let peakBytesPerSec = Int(Double(bitrate) * 2.5 / 8.0)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
         VTSessionSetProperty(created, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
